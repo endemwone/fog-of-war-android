@@ -23,7 +23,6 @@ data class SimpleGpsPoint(
     override val hasSpeed: Boolean = false
 ) : GpsPoint {
     override fun distanceTo(other: GpsPoint): Float {
-        // High-precision Haversine distance formula in meters
         val r = 6371000.0 // Earth radius in meters
         val lat1Rad = Math.toRadians(latitude)
         val lat2Rad = Math.toRadians(other.latitude)
@@ -57,7 +56,8 @@ class GpsTrackerEngine(private val spatialIndexer: SpatialIndexer) {
 
     companion object {
         private const val TAG = "GpsTrackerEngine"
-        const val MAX_ACCURACY_METERS = 25.0f         // Guard against indoor WiFi/cell tower jitter
+        const val MAX_INITIAL_ACCURACY_METERS = 45.0f // Allows indoor home base establishment (WiFi/cell triangulation)
+        const val MAX_ACCURACY_METERS = 25.0f         // Strict guard against indoor jitter while navigating
         const val MIN_DISPLACEMENT_METERS = 15.0f     // Minimum movement before triggering an unlock
         const val MAX_INTERP_DISTANCE_METERS = 500.0f // Fill GPS gaps at cycling/driving speed
         const val MAX_SPEED_MS = 25.0f                // 90 km/h speed cap to prevent transit/highway cheese
@@ -77,9 +77,15 @@ class GpsTrackerEngine(private val spatialIndexer: SpatialIndexer) {
      * Core Anti-Drift and Interpolation logic operating on decoupled GpsPoint.
      */
     fun processPoint(point: GpsPoint): List<Long> {
-        // 1. Accuracy Filter: Reject imprecise indoor / multipath drift
-        if (!point.hasAccuracy || point.accuracy > MAX_ACCURACY_METERS) {
-            Log.d(TAG, "Rejected location due to poor accuracy: ${point.accuracy}m > ${MAX_ACCURACY_METERS}m")
+        // 1. Accuracy Filter: Allow initial indoor lock up to 45m; require <25m for ongoing movement
+        val allowedAccuracy = if (lastAcceptedPoint == null) {
+            MAX_INITIAL_ACCURACY_METERS
+        } else {
+            MAX_ACCURACY_METERS
+        }
+
+        if (!point.hasAccuracy || point.accuracy > allowedAccuracy) {
+            Log.d(TAG, "Rejected location due to poor accuracy: ${point.accuracy}m > ${allowedAccuracy}m")
             return emptyList()
         }
 
@@ -90,7 +96,7 @@ class GpsTrackerEngine(private val spatialIndexer: SpatialIndexer) {
         }
 
         val prevPoint = lastAcceptedPoint
-        // 3. Displacement Filter: Require at least 15m displacement
+        // 3. Displacement Filter: Require at least 15m displacement after the initial point
         if (prevPoint != null && prevPoint.distanceTo(point) < MIN_DISPLACEMENT_METERS) {
             Log.d(TAG, "Rejected location due to sub-15m displacement: ${prevPoint.distanceTo(point)}m")
             return emptyList()

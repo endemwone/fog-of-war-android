@@ -35,12 +35,26 @@ object TrackerServiceState {
     private val _lastGpsLocation = MutableStateFlow<Location?>(null)
     val lastGpsLocation: StateFlow<Location?> = _lastGpsLocation.asStateFlow()
 
+    private val _gpsStatusText = MutableStateFlow("GPS STANDBY")
+    val gpsStatusText: StateFlow<String> = _gpsStatusText.asStateFlow()
+
     internal fun setTracking(active: Boolean) {
         _isTracking.value = active
+        if (!active) {
+            _gpsStatusText.value = "GPS STANDBY"
+        }
     }
 
     internal fun setLocation(loc: Location?) {
         _lastGpsLocation.value = loc
+        if (loc != null) {
+            val acc = if (loc.hasAccuracy()) "±%.1fm".format(loc.accuracy) else "±?m"
+            _gpsStatusText.value = "GPS LOCKED ($acc)"
+        }
+    }
+
+    internal fun setStatusText(status: String) {
+        _gpsStatusText.value = status
     }
 }
 
@@ -94,6 +108,12 @@ class FogTrackerService : Service() {
                     processIncomingLocation(location)
                 }
             }
+
+            override fun onLocationAvailability(availability: LocationAvailability) {
+                if (!availability.isLocationAvailable) {
+                    TrackerServiceState.setStatusText("SEARCHING GPS...")
+                }
+            }
         }
     }
 
@@ -112,7 +132,8 @@ class FogTrackerService : Service() {
 
     private fun startTracking() {
         TrackerServiceState.setTracking(true)
-        val initialNotification = buildNotification("Initializing satellite lock...")
+        TrackerServiceState.setStatusText("ACQUIRING SATELLITES...")
+        val initialNotification = buildNotification("Acquiring GPS satellite fix...")
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -124,16 +145,38 @@ class FogTrackerService : Service() {
             startForeground(NOTIFICATION_ID, initialNotification)
         }
 
+        requestImmediateLocation()
         requestLocationUpdates()
         Log.i(TAG, "Recon tracking service started in foreground")
     }
 
     @SuppressLint("MissingPermission")
+    private fun requestImmediateLocation() {
+        // Immediate last known fix
+        fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+            if (loc != null) {
+                Log.i(TAG, "Acquired immediate lastLocation: ${loc.latitude}, ${loc.longitude} (acc=${loc.accuracy}m)")
+                processIncomingLocation(loc)
+            }
+        }
+
+        // Active single fresh fix
+        fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+            .addOnSuccessListener { loc ->
+                if (loc != null) {
+                    Log.i(TAG, "Acquired fresh high-accuracy location: ${loc.latitude}, ${loc.longitude}")
+                    processIncomingLocation(loc)
+                }
+            }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun requestLocationUpdates() {
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000L)
-            .setMinUpdateIntervalMillis(1500L)
-            .setMinUpdateDistanceMeters(GpsTrackerEngine.MIN_DISPLACEMENT_METERS)
-            .setWaitForAccurateLocation(true)
+        // High-accuracy continuous streaming without artificial distance lockout
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
+            .setMinUpdateIntervalMillis(1000L)
+            .setMinUpdateDistanceMeters(0f) // Receive stream, GpsTrackerEngine handles smart 15m displacement filter
+            .setWaitForAccurateLocation(false)
             .build()
 
         try {
@@ -151,14 +194,21 @@ class FogTrackerService : Service() {
     private fun processIncomingLocation(location: Location) {
         serviceScope.launch {
             TrackerServiceState.setLocation(location)
+
+            if (location.hasAccuracy() && location.accuracy > GpsTrackerEngine.MAX_ACCURACY_METERS) {
+                TrackerServiceState.setStatusText("WEAK SIGNAL (±%.0fm > 25m)".format(location.accuracy))
+            } else {
+                TrackerServiceState.setStatusText("GPS LOCKED (±%.1fm)".format(location.accuracy))
+            }
+
             val unlockedCells = trackerEngine.processLocationPing(location)
 
             if (unlockedCells.isNotEmpty()) {
                 val app = application as? FogOfWarApplication
-                app?.repository?.unlockCells(unlockedCells)
+                app?.repository?.unlockCells(unlockedCells, recordForUndo = false)
 
                 val count = app?.repository?.unlockedCells?.value?.size ?: 0
-                val text = "Recon Active: $count total hexes cleared (${unlockedCells.size} new)"
+                val text = "Recon Active: $count total hexes cleared (±%.1fm)".format(location.accuracy)
                 updateNotification(text)
             }
         }

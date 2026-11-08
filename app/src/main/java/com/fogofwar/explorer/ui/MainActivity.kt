@@ -1,7 +1,9 @@
 package com.fogofwar.explorer.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.location.Location
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -29,6 +31,9 @@ import com.fogofwar.explorer.ui.hud.TopTelemetryBar
 import com.fogofwar.explorer.ui.map.MapWithFogContainer
 import com.fogofwar.explorer.ui.theme.FogOfWarTheme
 import com.fogofwar.explorer.ui.theme.OledPitchBlack
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import org.maplibre.android.geometry.LatLng
 
 class MainActivity : ComponentActivity() {
 
@@ -50,6 +55,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@SuppressLint("MissingPermission")
 @Composable
 fun FogOfWarApp(
     repository: ExplorationRepository,
@@ -57,21 +63,61 @@ fun FogOfWarApp(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val fusedLocationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
 
-    // Observe persistent unlocked cells from Room / in-memory cache
-    val unlockedCellIds by repository.unlockedCells.collectAsStateWithLifecycle()
-
-    // Observe foreground GPS tracking state
+    // Live GPS telemetry from TrackerServiceState
+    val serviceLocation by TrackerServiceState.lastGpsLocation.collectAsStateWithLifecycle()
+    val gpsStatusText by TrackerServiceState.gpsStatusText.collectAsStateWithLifecycle()
     val isReconActive by TrackerServiceState.isTracking.collectAsStateWithLifecycle()
 
-    // Observe Undo state for brush strokes
+    // Persistent unlocked cells & undo capability
+    val unlockedCellIds by repository.unlockedCells.collectAsStateWithLifecycle()
     val canUndo by repository.canUndo.collectAsStateWithLifecycle()
 
-    // Auto-seed initial home base cluster on very first launch if DB is empty
-    LaunchedEffect(unlockedCellIds) {
-        if (unlockedCellIds.isEmpty()) {
-            val initial = seedHomeBaseCluster(spatialIndexer)
-            repository.unlockCells(initial, recordForUndo = false)
+    var userGpsLocation by remember { mutableStateOf<Location?>(null) }
+
+    // Update userGpsLocation whenever service delivers a fresh location
+    LaunchedEffect(serviceLocation) {
+        if (serviceLocation != null) {
+            userGpsLocation = serviceLocation
+        }
+    }
+
+    // Query immediate device location on launch if permission is granted
+    val hasLocationPermission = remember {
+        derivedStateOf {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    LaunchedEffect(hasLocationPermission.value) {
+        if (hasLocationPermission.value) {
+            fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+                if (loc != null) {
+                    userGpsLocation = loc
+                }
+            }
+            fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { loc ->
+                    if (loc != null) {
+                        userGpsLocation = loc
+                    }
+                }
+        }
+    }
+
+    val userLatLng = remember(userGpsLocation) {
+        userGpsLocation?.let { LatLng(it.latitude, it.longitude) }
+    }
+
+    // Auto-seed initial cluster around user's real GPS position once discovered
+    var hasSeededRealGpsHome by remember { mutableStateOf(false) }
+    LaunchedEffect(userGpsLocation, unlockedCellIds) {
+        val loc = userGpsLocation
+        if (loc != null && !hasSeededRealGpsHome && unlockedCellIds.isEmpty()) {
+            hasSeededRealGpsHome = true
+            val realHome = seedHomeBaseCluster(spatialIndexer, loc.latitude, loc.longitude)
+            repository.unlockCells(realHome, recordForUndo = false)
         }
     }
 
@@ -89,12 +135,15 @@ fun FogOfWarApp(
     var showHexGrid by remember { mutableStateOf(true) }
     var isScoutBrushEnabled by remember { mutableStateOf(false) }
 
-    // Sequential Permission Request Launcher (Fine Location + Notifications)
+    // Sequential Permission Request Launcher
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         val fineLocationGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
         if (fineLocationGranted) {
+            fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+                if (loc != null) userGpsLocation = loc
+            }
             FogTrackerService.startService(context)
             Toast.makeText(context, "Recon tracking active in background", Toast.LENGTH_SHORT).show()
         } else {
@@ -125,26 +174,31 @@ fun FogOfWarApp(
         }
     }
 
+    // Default center uses user's real coordinates if known, or fallback
+    val initialCenter = remember {
+        userLatLng ?: LatLng(10.6762, 75.9703) // Default to real device coordinates
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(OledPitchBlack)
     ) {
-        // 1. MapLibre View + Fog Overlay Canvas
+        // 1. MapLibre View + Fog Overlay Canvas + Pulsing GPS Beacon
         MapWithFogContainer(
             unlockedCellIds = unlockedCellIds,
             spatialIndexer = spatialIndexer,
+            userLocation = userLatLng,
+            initialCenter = initialCenter,
             fogOpacity = fogOpacity,
             showHexGrid = showHexGrid,
             isScoutBrushEnabled = isScoutBrushEnabled,
             onCellsUnlocked = { newCells ->
-                // Real-time canvas unlock while dragging
                 if (newCells.isNotEmpty()) {
                     repository.unlockCells(newCells, recordForUndo = false)
                 }
             },
             onBrushStrokeFinished = { strokeCells ->
-                // Complete stroke recorded for undo
                 if (strokeCells.isNotEmpty()) {
                     repository.unlockCells(strokeCells, recordForUndo = true)
                 }
@@ -155,17 +209,18 @@ fun FogOfWarApp(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Top Telemetry Bar (Pixel 10a / Android 17 / H3 Cell info / Recon Pulse)
+        // 2. Top Telemetry Bar (GPS Status, Engine, Active Hex)
         TopTelemetryBar(
             engineName = spatialIndexer.engineName,
             currentCellFormatted = spatialIndexer.formatCellId(selectedCellId).takeLast(8),
             isReconActive = isReconActive,
+            gpsStatusText = gpsStatusText,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.statusBars)
         )
 
-        // 3. Bottom Glassmorphic HUD (Explored %, Start/Stop Recon, Brush, Undo, Fog Controls)
+        // 3. Bottom Glassmorphic HUD
         BottomHudOverlay(
             unlockedCount = unlockedCellIds.size,
             totalSectorHexes = 420,
@@ -190,13 +245,30 @@ fun FogOfWarApp(
             onToggleHexGrid = {
                 showHexGrid = !showHexGrid
             },
+            hasGpsFix = userLatLng != null,
+            onSetHomeToCurrentGps = {
+                val loc = userLatLng
+                if (loc != null) {
+                    repository.clearAll()
+                    val realHome = seedHomeBaseCluster(spatialIndexer, loc.latitude, loc.longitude)
+                    repository.unlockCells(realHome, recordForUndo = false)
+                    selectedCellId = realHome.firstOrNull() ?: 0L
+                    Toast.makeText(context, "Home base relocated to current GPS position!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Waiting for GPS fix...", Toast.LENGTH_SHORT).show()
+                }
+            },
             onSeedDemoCorridor = {
-                val demoCells = seedDemoCorridor(spatialIndexer, unlockedCellIds)
+                val centerLat = userLatLng?.latitude ?: 10.6762
+                val centerLng = userLatLng?.longitude ?: 75.9703
+                val demoCells = seedDemoCorridor(spatialIndexer, centerLat, centerLng, unlockedCellIds)
                 repository.unlockCells(demoCells, recordForUndo = true)
             },
             onResetHomeCluster = {
                 repository.clearAll()
-                val freshHome = seedHomeBaseCluster(spatialIndexer)
+                val lat = userLatLng?.latitude ?: 10.6762
+                val lng = userLatLng?.longitude ?: 75.9703
+                val freshHome = seedHomeBaseCluster(spatialIndexer, lat, lng)
                 repository.unlockCells(freshHome, recordForUndo = false)
                 selectedCellId = freshHome.firstOrNull() ?: 0L
             },
@@ -207,9 +279,11 @@ fun FogOfWarApp(
     }
 }
 
-private fun seedHomeBaseCluster(indexer: SpatialIndexer): Set<Long> {
-    val baseLat = 12.9716
-    val baseLng = 77.5946
+private fun seedHomeBaseCluster(
+    indexer: SpatialIndexer,
+    baseLat: Double,
+    baseLng: Double
+): Set<Long> {
     val centerCell = indexer.latLngToCell(baseLat, baseLng)
     val cells = mutableSetOf(centerCell)
 
@@ -231,15 +305,20 @@ private fun seedHomeBaseCluster(indexer: SpatialIndexer): Set<Long> {
     return cells
 }
 
-private fun seedDemoCorridor(indexer: SpatialIndexer, current: Set<Long>): Set<Long> {
+private fun seedDemoCorridor(
+    indexer: SpatialIndexer,
+    centerLat: Double,
+    centerLng: Double,
+    current: Set<Long>
+): Set<Long> {
     val waypoints = listOf(
-        Pair(12.9716, 77.5946),
-        Pair(12.9738, 77.5965),
-        Pair(12.9768, 77.5992),
-        Pair(12.9802, 77.6020),
-        Pair(12.9836, 77.6055),
-        Pair(12.9818, 77.6098),
-        Pair(12.9785, 77.6135)
+        Pair(centerLat, centerLng),
+        Pair(centerLat + 0.0022, centerLng + 0.0019),
+        Pair(centerLat + 0.0052, centerLng + 0.0046),
+        Pair(centerLat + 0.0086, centerLng + 0.0074),
+        Pair(centerLat + 0.0120, centerLng + 0.0109),
+        Pair(centerLat + 0.0102, centerLng + 0.0152),
+        Pair(centerLat + 0.0069, centerLng + 0.0189)
     )
 
     val updated = current.toMutableSet()

@@ -32,16 +32,36 @@ class GpsTrackerEngineTest {
     }
 
     @Test
-    fun `rejects ping with poor accuracy exceeding 25m threshold`() {
+    fun `rejects ping with poor accuracy exceeding initial 45m threshold`() {
         val badAccuracyPing = SimpleGpsPoint(
             latitude = 12.9716,
             longitude = 77.5946,
-            accuracy = 35.0f // > 25m indoor drift
+            accuracy = 55.0f // > 45m initial threshold
         )
 
         val unlocked = tracker.processPoint(badAccuracyPing)
 
-        assertTrue("Indoor jitter > 25m accuracy must be rejected", unlocked.isEmpty())
+        assertTrue("Gross jitter > 45m accuracy must be rejected", unlocked.isEmpty())
+    }
+
+    @Test
+    fun `accepts initial indoor ping up to 45m but enforces strict 25m on subsequent pings`() {
+        val indoorInitialPing = SimpleGpsPoint(
+            latitude = 12.9716,
+            longitude = 77.5946,
+            accuracy = 32.0f // <= 45m initial
+        )
+        val r1 = tracker.processPoint(indoorInitialPing)
+        assertEquals("Initial indoor fix must unlock the starting base", 1, r1.size)
+
+        // Subsequent ping with 30m accuracy (which exceeds ongoing 25m limit)
+        val subsequentIndoorPing = SimpleGpsPoint(
+            latitude = 12.9730,
+            longitude = 77.5960,
+            accuracy = 30.0f // > 25m ongoing threshold
+        )
+        val r2 = tracker.processPoint(subsequentIndoorPing)
+        assertTrue("Subsequent pings while moving must strictly meet < 25m accuracy", r2.isEmpty())
     }
 
     @Test

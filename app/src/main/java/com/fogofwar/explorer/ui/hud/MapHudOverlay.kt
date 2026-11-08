@@ -25,6 +25,7 @@ fun TopTelemetryBar(
     engineName: String,
     currentCellFormatted: String,
     isReconActive: Boolean,
+    gpsStatusText: String,
     modifier: Modifier = Modifier
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "Pulse")
@@ -59,17 +60,28 @@ fun TopTelemetryBar(
                         .size(10.dp)
                         .scale(if (isReconActive) pulseScale else 1.0f)
                         .clip(CircleShape)
-                        .background(if (isReconActive) PrimaryNeonEmerald else TextMuted)
+                        .background(
+                            when {
+                                isReconActive && gpsStatusText.contains("LOCKED") -> PrimaryNeonEmerald
+                                isReconActive && gpsStatusText.contains("WEAK") -> WarningDriftAmber
+                                isReconActive -> MatrixCyan
+                                else -> TextMuted
+                            }
+                        )
                 )
                 Column {
                     Text(
-                        text = if (isReconActive) "RECON GPS ACTIVE" else "FOG OF WAR // PIXEL 10a",
+                        text = if (isReconActive) gpsStatusText else "FOG OF WAR // PIXEL 10a",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFamily = FontFamily.Monospace,
-                            letterSpacing = 1.2.sp,
+                            letterSpacing = 1.1.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = if (isReconActive) PrimaryNeonEmerald else TextPrimary
+                        color = when {
+                            isReconActive && gpsStatusText.contains("LOCKED") -> PrimaryNeonEmerald
+                            isReconActive && gpsStatusText.contains("WEAK") -> WarningDriftAmber
+                            else -> TextPrimary
+                        }
                     )
                     Text(
                         text = engineName,
@@ -113,6 +125,8 @@ fun BottomHudOverlay(
     onToggleFogOpacity: () -> Unit,
     showHexGrid: Boolean,
     onToggleHexGrid: () -> Unit,
+    hasGpsFix: Boolean,
+    onSetHomeToCurrentGps: () -> Unit,
     onSeedDemoCorridor: () -> Unit,
     onResetHomeCluster: () -> Unit,
     modifier: Modifier = Modifier
@@ -328,6 +342,28 @@ fun BottomHudOverlay(
                     HorizontalDivider(color = BorderDark, thickness = 1.dp)
                     Spacer(modifier = Modifier.height(10.dp))
 
+                    // Center Home on Real GPS Button
+                    Button(
+                        onClick = onSetHomeToCurrentGps,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (hasGpsFix) PrimaryNeonEmerald else GlassSlateCard,
+                            contentColor = if (hasGpsFix) OledPitchBlack else PrimaryNeonEmerald
+                        ),
+                        border = BorderStroke(1.dp, PrimaryNeonEmerald)
+                    ) {
+                        Text(
+                            text = if (hasGpsFix) "RELOCATE HOME TO CURRENT GPS" else "ACQUIRING GPS POSITION...",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -371,7 +407,7 @@ fun BottomHudOverlay(
 
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Turn BRUSH: ON to paint hexes with your finger. Tap UNDO to revert the previous brush stroke. START RECON tracks movement in background.",
+                        text = "GPS auto-centers on your physical coordinates. Use 'RELOCATE HOME TO CURRENT GPS' to set your local base right where you stand.",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                         color = TextMuted,
                         modifier = Modifier.padding(top = 4.dp)

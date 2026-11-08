@@ -1,21 +1,37 @@
 package com.fogofwar.explorer.ui.map
 
 import android.graphics.PointF
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.fogofwar.explorer.domain.SpatialIndexer
+import com.fogofwar.explorer.ui.theme.*
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -27,12 +43,13 @@ import kotlin.math.hypot
 import kotlin.math.max
 
 private const val DEFAULT_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
-private val DEFAULT_CENTER = LatLng(12.9716, 77.5946)
 
 @Composable
 fun MapWithFogContainer(
     unlockedCellIds: Set<Long>,
     spatialIndexer: SpatialIndexer,
+    userLocation: LatLng?,
+    initialCenter: LatLng,
     fogOpacity: Float,
     showHexGrid: Boolean,
     isScoutBrushEnabled: Boolean,
@@ -53,16 +70,29 @@ fun MapWithFogContainer(
     var lastBrushCellId by remember { mutableStateOf<Long?>(null) }
     val currentStrokeCells = remember { mutableStateListOf<Long>() }
 
+    // Animate camera to user's real location when first discovered
+    var hasCenteredOnUser by remember { mutableStateOf(false) }
+    LaunchedEffect(userLocation, mapInstance) {
+        val map = mapInstance
+        if (map != null && userLocation != null && !hasCenteredOnUser) {
+            hasCenteredOnUser = true
+            map.animateCamera(
+                CameraUpdateFactory.newLatLngZoom(userLocation, 15.5),
+                1200
+            )
+        }
+    }
+
     val mapView = remember {
         MapView(context).apply {
             onCreate(null)
             getMapAsync { map ->
                 map.setStyle(DEFAULT_STYLE_URL) {
-                    // Style loaded
+                    // Dark Vector Style Ready
                 }
                 map.cameraPosition = CameraPosition.Builder()
-                    .target(DEFAULT_CENTER)
-                    .zoom(14.5)
+                    .target(initialCenter)
+                    .zoom(15.0)
                     .build()
 
                 map.uiSettings.isAttributionEnabled = false
@@ -162,12 +192,24 @@ fun MapWithFogContainer(
         result
     }
 
+    // User location screen offset for live radar beacon
+    val userScreenPoint = remember(userLocation, cameraRevision, mapInstance) {
+        val map = mapInstance
+        val loc = userLocation
+        if (map != null && loc != null) {
+            val p = map.projection.toScreenLocation(loc)
+            Offset(p.x, p.y)
+        } else null
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
+        // 1. Base MapLibre vector map
         AndroidView(
             factory = { mapView },
             modifier = Modifier.fillMaxSize()
         )
 
+        // 2. Full-screen Fog of War overlay canvas
         val canvasModifier = if (isScoutBrushEnabled) {
             Modifier
                 .fillMaxSize()
@@ -237,5 +279,86 @@ fun MapWithFogContainer(
             showHexGrid = showHexGrid,
             modifier = canvasModifier
         )
+
+        // 3. User Location Pulsing Beacon Marker
+        if (userScreenPoint != null) {
+            val infiniteTransition = rememberInfiniteTransition(label = "RadarBeacon")
+            val haloScale by infiniteTransition.animateFloat(
+                initialValue = 0.8f,
+                targetValue = 2.4f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1800, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "HaloScale"
+            )
+            val haloAlpha by infiniteTransition.animateFloat(
+                initialValue = 0.6f,
+                targetValue = 0.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1800, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "HaloAlpha"
+            )
+
+            Box(
+                modifier = Modifier
+                    .offset {
+                        androidx.compose.ui.unit.IntOffset(
+                            x = (userScreenPoint.x - 24.dp.toPx()).toInt(),
+                            y = (userScreenPoint.y - 24.dp.toPx()).toInt()
+                        )
+                    }
+                    .size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                // Expanding Radar Ring
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .scale(haloScale)
+                        .clip(CircleShape)
+                        .border(1.5.dp, MatrixCyan.copy(alpha = haloAlpha), CircleShape)
+                )
+                // Center Beacon Dot
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(PrimaryNeonEmerald)
+                        .border(2.dp, Color.White, CircleShape)
+                )
+            }
+        }
+
+        // 4. "Center on Me" (GPS Crosshair FAB)
+        if (userLocation != null) {
+            Surface(
+                onClick = {
+                    mapInstance?.animateCamera(
+                        CameraUpdateFactory.newLatLngZoom(userLocation, 16.0),
+                        800
+                    )
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 240.dp)
+                    .size(48.dp),
+                shape = CircleShape,
+                color = GlassSlateSurface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, PrimaryNeonEmerald),
+                shadowElevation = 8.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.LocationOn,
+                        contentDescription = "Center on my location",
+                        tint = PrimaryNeonEmerald,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
     }
 }
