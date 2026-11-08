@@ -5,15 +5,19 @@ import com.fogofwar.explorer.domain.SpatialIndexer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 class ExplorationRepository(
     private val dao: UnlockedCellDao,
-    private val spatialIndexer: SpatialIndexer,
+    val spatialIndexer: SpatialIndexer,
+    val citadelDao: CitadelZoneDao? = null,
+    val relicDao: FogRelicDao? = null,
     private val coroutineScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) {
     private val memorySet = ConcurrentHashMap.newKeySet<Long>()
@@ -24,6 +28,11 @@ class ExplorationRepository(
 
     private val _canUndo = MutableStateFlow(false)
     val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+
+    // Citadel and Relic flows
+    val citadelZones: Flow<List<CitadelZoneEntity>> = citadelDao?.observeAllCitadels() ?: emptyFlow()
+    val fogRelics: Flow<List<FogRelicEntity>> = relicDao?.observeAllRelics() ?: emptyFlow()
+    val undiscoveredRelics: Flow<List<FogRelicEntity>> = relicDao?.observeUndiscoveredRelics() ?: emptyFlow()
 
     init {
         loadPersistedCells()
@@ -44,6 +53,14 @@ class ExplorationRepository(
         }
     }
 
+    suspend fun getAllPersistedCells(): List<UnlockedCellEntity> {
+        return dao.getAllCells()
+    }
+
+    suspend fun getCellsUpToTime(maxTimestamp: Long): List<UnlockedCellEntity> {
+        return dao.getCellsUpToTime(maxTimestamp)
+    }
+
     /**
      * Efficiently ingests a batch of cells from Timeline import without triggering per-cell overhead.
      */
@@ -54,7 +71,14 @@ class ExplorationRepository(
             _unlockedCells.value = memorySet.toSet()
             try {
                 val now = System.currentTimeMillis()
-                val entities = newCells.map { UnlockedCellEntity(cellId = it, unlockedAtTimestamp = now) }
+                val entities = newCells.map { 
+                    UnlockedCellEntity(
+                        cellId = it,
+                        unlockedAtTimestamp = now,
+                        visitCount = 1,
+                        clearanceScale = 1.0f
+                    ) 
+                }
                 dao.insertCells(entities)
             } catch (e: Exception) {
                 Log.e("ExplorationRepository", "Error batch inserting imported cells: ${e.message}", e)
@@ -64,9 +88,13 @@ class ExplorationRepository(
     }
 
     /**
-     * Unlocks cells and optionally records them as an undoable brush stroke.
+     * Unlocks cells with movement clearance scale and optionally records them as an undoable brush stroke.
      */
-    fun unlockCells(cellIds: Collection<Long>, recordForUndo: Boolean = false): List<Long> {
+    fun unlockCells(
+        cellIds: Collection<Long>, 
+        recordForUndo: Boolean = false,
+        clearanceScale: Float = 1.0f
+    ): List<Long> {
         if (cellIds.isEmpty()) return emptyList()
         val newCells = cellIds.filter { memorySet.add(it) }
         if (newCells.isNotEmpty()) {
@@ -75,7 +103,14 @@ class ExplorationRepository(
             coroutineScope.launch {
                 try {
                     val now = System.currentTimeMillis()
-                    val entities = newCells.map { UnlockedCellEntity(cellId = it, unlockedAtTimestamp = now) }
+                    val entities = newCells.map { 
+                        UnlockedCellEntity(
+                            cellId = it, 
+                            unlockedAtTimestamp = now,
+                            visitCount = 1,
+                            clearanceScale = clearanceScale
+                        ) 
+                    }
                     dao.insertCells(entities)
                 } catch (e: Exception) {
                     Log.e("ExplorationRepository", "Error inserting cells into SQLite: ${e.message}", e)
@@ -120,6 +155,39 @@ class ExplorationRepository(
         return lastStroke.size
     }
 
+    // Citadel Management
+    suspend fun addCitadel(label: String, lat: Double, lng: Double, radiusMeters: Float = 200f): Long {
+        val entity = CitadelZoneEntity(
+            label = label,
+            centerLat = lat,
+            centerLng = lng,
+            radiusMeters = radiusMeters,
+            isCloakActive = true
+        )
+        return citadelDao?.insertCitadel(entity) ?: -1L
+    }
+
+    suspend fun updateCitadel(citadel: CitadelZoneEntity) {
+        citadelDao?.updateCitadel(citadel)
+    }
+
+    suspend fun removeCitadel(id: Long) {
+        citadelDao?.deleteById(id)
+    }
+
+    suspend fun getAllCitadels(): List<CitadelZoneEntity> {
+        return citadelDao?.getAllCitadels() ?: emptyList()
+    }
+
+    // Relic Management
+    suspend fun addRelics(relics: List<FogRelicEntity>) {
+        relicDao?.insertRelics(relics)
+    }
+
+    suspend fun markRelicDiscovered(cellId: Long, timestamp: Long = System.currentTimeMillis()) {
+        relicDao?.markDiscovered(cellId, timestamp)
+    }
+
     fun clearAll() {
         memorySet.clear()
         undoStack.clear()
@@ -128,6 +196,8 @@ class ExplorationRepository(
         coroutineScope.launch {
             try {
                 dao.clearAll()
+                citadelDao?.getAllCitadels()?.forEach { citadelDao.deleteCitadel(it) }
+                relicDao?.clearAll()
             } catch (e: Exception) {
                 Log.e("ExplorationRepository", "Error clearing database: ${e.message}", e)
             }

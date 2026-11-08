@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Fog of War</string>
+    <string name="accessibility_service_description">Automates exporting on-device Timeline data from system Location settings directly into Fog of War.</string>
 </resources>

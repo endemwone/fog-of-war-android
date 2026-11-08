@@ -11,6 +11,7 @@ val GlassSlateCard = Color(0xCC0B0F17)
 
 // Recon Emerald Accent Palette
 val PrimaryNeonEmerald = Color(0xFF10B981)
+val NeonEmerald = PrimaryNeonEmerald
 val SecondaryRecon = Color(0xFF34D399)
 val MatrixCyan = Color(0xFF00F5D4)
 val WarningDriftAmber = Color(0xFFF59E0B)

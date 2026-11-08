@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.fogofwar.explorer.data.CitadelZoneEntity
+import com.fogofwar.explorer.data.FogRelicEntity
 import com.fogofwar.explorer.domain.SpatialIndexer
 import com.fogofwar.explorer.ui.theme.*
 import org.maplibre.android.MapLibre
@@ -51,11 +53,15 @@ fun MapWithFogContainer(
     userLocation: LatLng?,
     initialCenter: LatLng,
     fogOpacity: Float,
+    featherSharpness: Float = 0.65f,
     showHexGrid: Boolean,
     isScoutBrushEnabled: Boolean,
+    citadels: List<CitadelZoneEntity> = emptyList(),
+    relics: List<FogRelicEntity> = emptyList(),
     onCellsUnlocked: (List<Long>) -> Unit,
     onBrushStrokeFinished: (List<Long>) -> Unit,
     onSelectedCellChanged: (Long) -> Unit,
+    onMapLongPress: ((LatLng) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -98,18 +104,10 @@ fun MapWithFogContainer(
                 map.uiSettings.isAttributionEnabled = false
                 map.uiSettings.isLogoEnabled = false
                 map.uiSettings.isRotateGesturesEnabled = true
-                map.uiSettings.isTiltGesturesEnabled = true
+                map.uiSettings.isTiltGesturesEnabled = false
 
                 map.addOnCameraMoveListener {
                     cameraRevision++
-                }
-
-                map.addOnMapClickListener { latLng ->
-                    val cell = spatialIndexer.latLngToCell(latLng.latitude, latLng.longitude)
-                    onCellsUnlocked(listOf(cell))
-                    onBrushStrokeFinished(listOf(cell))
-                    onSelectedCellChanged(cell)
-                    true
                 }
 
                 mapInstance = map
@@ -117,7 +115,7 @@ fun MapWithFogContainer(
         }
     }
 
-    DisposableEffect(lifecycleOwner, mapView) {
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> mapView.onStart()
@@ -125,58 +123,49 @@ fun MapWithFogContainer(
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
                 Lifecycle.Event.ON_STOP -> mapView.onStop()
                 Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
-                else -> Unit
+                else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onDestroy()
         }
     }
 
-    val projectedCells = remember(unlockedCellIds, cameraRevision, mapInstance) {
-        val map = mapInstance ?: return@remember emptyList<ProjectedCell>()
-        val projection = map.projection ?: return@remember emptyList<ProjectedCell>()
-
-        val visibleRegion = try {
-            projection.visibleRegion
+    // Convert unlocked cells to screen pixel coordinates
+    val projectedCells = remember(unlockedCellIds.size, cameraRevision, mapInstance) {
+        val map = mapInstance ?: return@remember emptyList()
+        val projection = map.projection
+        val bounds: LatLngBounds? = try {
+            projection.visibleRegion.latLngBounds
         } catch (e: Exception) {
             null
-        } ?: return@remember emptyList<ProjectedCell>()
-
-        val bounds = visibleRegion.latLngBounds
-        val paddedBounds = LatLngBounds.from(
-            bounds.latitudeNorth + 0.005,
-            bounds.longitudeEast + 0.005,
-            bounds.latitudeSouth - 0.005,
-            bounds.longitudeWest - 0.005
-        )
+        }
 
         val result = mutableListOf<ProjectedCell>()
-
-        for (cellId in unlockedCellIds) {
+        unlockedCellIds.forEach { cellId ->
             val (lat, lng) = spatialIndexer.cellToLatLng(cellId)
             val centerLatLng = LatLng(lat, lng)
 
-            if (paddedBounds.contains(centerLatLng)) {
+            val isInBounds = bounds?.contains(centerLatLng) ?: true
+            if (isInBounds) {
                 val centerPoint = projection.toScreenLocation(centerLatLng)
-                val boundary = spatialIndexer.cellToBoundary(cellId)
 
-                var radiusPx = 24f
-                val hexPath = if (boundary.isNotEmpty()) {
-                    val path = Path()
-                    boundary.forEachIndexed { index, (bLat, bLng) ->
-                        val bp = projection.toScreenLocation(LatLng(bLat, bLng))
-                        if (index == 0) {
-                            path.moveTo(bp.x, bp.y)
-                            radiusPx = max(12f, hypot(bp.x - centerPoint.x, bp.y - centerPoint.y))
-                        } else {
-                            path.lineTo(bp.x, bp.y)
+                val offsetLatLng = LatLng(lat + 0.00065, lng)
+                val edgePoint = projection.toScreenLocation(offsetLatLng)
+                val radiusPx = max(18f, hypot(edgePoint.x - centerPoint.x, edgePoint.y - centerPoint.y))
+
+                val hexPath = if (showHexGrid) {
+                    val boundary = spatialIndexer.cellToBoundary(cellId)
+                    if (boundary.isNotEmpty()) {
+                        val path = Path()
+                        boundary.forEachIndexed { index, (bLat, bLng) ->
+                            val p = projection.toScreenLocation(LatLng(bLat, bLng))
+                            if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
                         }
-                    }
-                    path.close()
-                    path
+                        path.close()
+                        path
+                    } else null
                 } else null
 
                 result.add(
@@ -190,6 +179,43 @@ fun MapWithFogContainer(
             }
         }
         result
+    }
+
+    // Convert active Citadel Zones to screen coordinates
+    val projectedCitadels = remember(citadels, cameraRevision, mapInstance) {
+        val map = mapInstance ?: return@remember emptyList()
+        val projection = map.projection
+
+        citadels.map { citadel ->
+            val centerPoint = projection.toScreenLocation(LatLng(citadel.centerLat, citadel.centerLng))
+            val edgePoint = projection.toScreenLocation(LatLng(citadel.centerLat + (citadel.radiusMeters / 111320.0), citadel.centerLng))
+            val radiusPx = max(10f, hypot(edgePoint.x - centerPoint.x, edgePoint.y - centerPoint.y))
+
+            ProjectedCitadel(
+                id = citadel.id,
+                center = Offset(centerPoint.x, centerPoint.y),
+                radiusPx = radiusPx,
+                label = citadel.label,
+                isCloakActive = citadel.isCloakActive
+            )
+        }
+    }
+
+    // Convert Fog Relics to screen coordinates
+    val projectedRelics = remember(relics, cameraRevision, mapInstance) {
+        val map = mapInstance ?: return@remember emptyList()
+        val projection = map.projection
+
+        relics.map { relic ->
+            val pt = projection.toScreenLocation(LatLng(relic.latitude, relic.longitude))
+            ProjectedRelic(
+                cellId = relic.cellId,
+                center = Offset(pt.x, pt.y),
+                title = relic.title,
+                category = relic.category,
+                isDiscovered = relic.discoveredAtTimestamp != null
+            )
+        }
     }
 
     // User location screen offset for live radar beacon
@@ -214,15 +240,22 @@ fun MapWithFogContainer(
             Modifier
                 .fillMaxSize()
                 .pointerInput(isScoutBrushEnabled) {
-                    detectTapGestures { offset ->
-                        val map = mapInstance ?: return@detectTapGestures
-                        val latLng = map.projection.fromScreenLocation(PointF(offset.x, offset.y))
-                        val cell = spatialIndexer.latLngToCell(latLng.latitude, latLng.longitude)
-                        onCellsUnlocked(listOf(cell))
-                        onBrushStrokeFinished(listOf(cell))
-                        onSelectedCellChanged(cell)
-                        lastBrushCellId = cell
-                    }
+                    detectTapGestures(
+                        onLongPress = { offset ->
+                            val map = mapInstance ?: return@detectTapGestures
+                            val latLng = map.projection.fromScreenLocation(PointF(offset.x, offset.y))
+                            onMapLongPress?.invoke(latLng)
+                        },
+                        onTap = { offset ->
+                            val map = mapInstance ?: return@detectTapGestures
+                            val latLng = map.projection.fromScreenLocation(PointF(offset.x, offset.y))
+                            val cell = spatialIndexer.latLngToCell(latLng.latitude, latLng.longitude)
+                            onCellsUnlocked(listOf(cell))
+                            onBrushStrokeFinished(listOf(cell))
+                            onSelectedCellChanged(cell)
+                            lastBrushCellId = cell
+                        }
+                    )
                 }
                 .pointerInput(isScoutBrushEnabled) {
                     detectDragGestures(
@@ -270,13 +303,26 @@ fun MapWithFogContainer(
                     )
                 }
         } else {
-            Modifier.fillMaxSize()
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = { offset ->
+                            val map = mapInstance ?: return@detectTapGestures
+                            val latLng = map.projection.fromScreenLocation(PointF(offset.x, offset.y))
+                            onMapLongPress?.invoke(latLng)
+                        }
+                    )
+                }
         }
 
         FogOverlayCanvas(
             projectedCells = projectedCells,
             fogOpacity = fogOpacity,
+            featherSharpness = featherSharpness,
             showHexGrid = showHexGrid,
+            projectedCitadels = projectedCitadels,
+            projectedRelics = projectedRelics,
             modifier = canvasModifier
         )
 
@@ -304,58 +350,92 @@ fun MapWithFogContainer(
 
             Box(
                 modifier = Modifier
-                    .offset {
-                        androidx.compose.ui.unit.IntOffset(
-                            x = (userScreenPoint.x - 24.dp.toPx()).toInt(),
-                            y = (userScreenPoint.y - 24.dp.toPx()).toInt()
-                        )
-                    }
+                    .offset(
+                        x = (userScreenPoint.x - 24).dp,
+                        y = (userScreenPoint.y - 24).dp
+                    )
                     .size(48.dp),
                 contentAlignment = Alignment.Center
             ) {
-                // Expanding Radar Ring
+                // Expanding Radar Halo Ring
                 Box(
                     modifier = Modifier
                         .size(36.dp)
                         .scale(haloScale)
                         .clip(CircleShape)
-                        .border(1.5.dp, MatrixCyan.copy(alpha = haloAlpha), CircleShape)
+                        .background(MatrixCyan.copy(alpha = haloAlpha))
                 )
-                // Center Beacon Dot
+                // Solid Inner Core Beacon
                 Box(
                     modifier = Modifier
                         .size(14.dp)
                         .clip(CircleShape)
-                        .background(PrimaryNeonEmerald)
-                        .border(2.dp, Color.White, CircleShape)
+                        .background(Color.White)
+                        .border(2.dp, MatrixCyan, CircleShape)
                 )
             }
         }
 
-        // 4. "Center on Me" (GPS Crosshair FAB)
-        if (userLocation != null) {
-            Surface(
-                onClick = {
-                    mapInstance?.animateCamera(
-                        CameraUpdateFactory.newLatLngZoom(userLocation, 16.0),
-                        800
-                    )
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 240.dp)
-                    .size(48.dp),
-                shape = CircleShape,
-                color = GlassSlateSurface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, PrimaryNeonEmerald),
-                shadowElevation = 8.dp
-            ) {
-                Box(contentAlignment = Alignment.Center) {
+        // 4. Quick Action Floating Buttons (Re-center GPS & Fit Bounds)
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(top = 72.dp, end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Re-center on user GPS fix
+            if (userLocation != null) {
+                FloatingActionButton(
+                    onClick = {
+                        mapInstance?.animateCamera(
+                            CameraUpdateFactory.newLatLngZoom(userLocation, 16.0),
+                            800
+                        )
+                    },
+                    containerColor = Color(0xFF141419),
+                    contentColor = MatrixCyan,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .border(1.dp, MatrixCyan.copy(alpha = 0.4f), CircleShape)
+                ) {
                     Icon(
                         imageVector = Icons.Default.LocationOn,
-                        contentDescription = "Center on my location",
-                        tint = PrimaryNeonEmerald,
-                        modifier = Modifier.size(24.dp)
+                        contentDescription = "Center on GPS",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Fit camera to view all uncovered territory
+            if (unlockedCellIds.isNotEmpty()) {
+                FloatingActionButton(
+                    onClick = {
+                        val map = mapInstance ?: return@FloatingActionButton
+                        val points = unlockedCellIds.map {
+                            val (lat, lng) = spatialIndexer.cellToLatLng(it)
+                            LatLng(lat, lng)
+                        }
+                        if (points.isNotEmpty()) {
+                            val boundsBuilder = LatLngBounds.Builder()
+                            points.forEach { boundsBuilder.include(it) }
+                            userLocation?.let { boundsBuilder.include(it) }
+                            map.animateCamera(
+                                CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), 120),
+                                1000
+                            )
+                        }
+                    },
+                    containerColor = Color(0xFF141419),
+                    contentColor = NeonEmerald,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .border(1.dp, NeonEmerald.copy(alpha = 0.4f), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Place,
+                        contentDescription = "Fit Explored Bounds",
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

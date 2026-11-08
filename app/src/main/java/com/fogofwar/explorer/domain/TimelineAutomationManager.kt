@@ -139,6 +139,44 @@ class TimelineAutomationManager(
     }
 
     /**
+     * Checks if the TimelineExportAccessibilityService is currently enabled in system accessibility settings.
+     */
+    fun isAccessibilityServiceEnabled(): Boolean {
+        val expectedServiceName = "${context.packageName}/com.fogofwar.explorer.service.TimelineExportAccessibilityService"
+        val enabledServices = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+
+        return enabledServices.split(':').any {
+            it.equals(expectedServiceName, ignoreCase = true) ||
+            it.contains("TimelineExportAccessibilityService", ignoreCase = true)
+        }
+    }
+
+    /**
+     * Opens system Accessibility Settings screen so the user can enable the service.
+     */
+    fun launchAccessibilitySettings() {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        context.startActivity(intent)
+    }
+
+    /**
+     * Triggers the fully automated Timeline export via the Accessibility Service.
+     * If the service is not enabled, returns false.
+     */
+    fun triggerAutoExport(): Boolean {
+        if (!isAccessibilityServiceEnabled()) {
+            return false
+        }
+        com.fogofwar.explorer.service.TimelineExportAccessibilityService.startExportFlow(context)
+        return true
+    }
+
+    /**
      * Launches the system Location Settings screen directly (Settings -> Location).
      * From here, the user taps "Location services" -> "Timeline" -> "Export timeline data".
      */

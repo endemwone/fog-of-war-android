@@ -27,7 +27,9 @@ class FogOfWarApplication : Application() {
         // 3. Initialize Exploration Repository (Room + In-memory cache)
         repository = ExplorationRepository(
             dao = database.unlockedCellDao(),
-            spatialIndexer = spatialIndexer
+            spatialIndexer = spatialIndexer,
+            citadelDao = database.citadelZoneDao(),
+            relicDao = database.fogRelicDao()
         )
     }
 }

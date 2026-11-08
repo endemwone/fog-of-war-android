@@ -16,6 +16,13 @@ class FakeUnlockedCellDao : UnlockedCellDao {
 
     override suspend fun getAllCellIds(): List<Long> = persistedRows.keys.toList()
 
+    override suspend fun getAllCells(): List<UnlockedCellEntity> =
+        persistedRows.map { UnlockedCellEntity(cellId = it.key, unlockedAtTimestamp = it.value) }
+
+    override suspend fun getCellsUpToTime(maxTimestamp: Long): List<UnlockedCellEntity> =
+        persistedRows.filter { it.value <= maxTimestamp }
+            .map { UnlockedCellEntity(cellId = it.key, unlockedAtTimestamp = it.value) }
+
     override suspend fun insertCells(cells: List<UnlockedCellEntity>): List<Long> {
         cells.forEach { persistedRows[it.cellId] = it.unlockedAtTimestamp }
         return cells.map { it.cellId }

@@ -16,6 +16,9 @@ import androidx.compose.ui.unit.dp
 import com.fogofwar.explorer.ui.theme.AbyssShroud100
 import com.fogofwar.explorer.ui.theme.AbyssShroud90
 import com.fogofwar.explorer.ui.theme.HexGridBorder
+import com.fogofwar.explorer.ui.theme.MatrixCyan
+import kotlin.math.cos
+import kotlin.math.sin
 
 data class ProjectedCell(
     val cellId: Long,
@@ -24,16 +27,36 @@ data class ProjectedCell(
     val hexPolygon: Path? = null
 )
 
+data class ProjectedCitadel(
+    val id: Long,
+    val center: Offset,
+    val radiusPx: Float,
+    val label: String,
+    val isCloakActive: Boolean
+)
+
+data class ProjectedRelic(
+    val cellId: Long,
+    val center: Offset,
+    val title: String,
+    val category: String,
+    val isDiscovered: Boolean
+)
+
 /**
  * 60FPS Fog of War mask rendered directly over MapLibreView.
  * Uses CompositingStrategy.Offscreen with BlendMode.Clear to carve
  * smooth, feathered radial gradient corridors through the OLED shroud.
+ * Also supports Privacy Citadel Cloaking Seals and Discoverable Relic Beacons.
  */
 @Composable
 fun FogOverlayCanvas(
     projectedCells: List<ProjectedCell>,
     fogOpacity: Float = 0.90f,
+    featherSharpness: Float = 0.65f,
     showHexGrid: Boolean = true,
+    projectedCitadels: List<ProjectedCitadel> = emptyList(),
+    projectedRelics: List<ProjectedRelic> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     Canvas(
@@ -46,16 +69,17 @@ fun FogOverlayCanvas(
         val shroudColor = if (fogOpacity >= 0.99f) {
             AbyssShroud100
         } else {
-            AbyssShroud90.copy(alpha = fogOpacity)
+            AbyssShroud90.copy(alpha = fogOpacity.coerceIn(0.1f, 1.0f))
         }
         drawRect(color = shroudColor)
 
         // 2. Punch out unlocked H3 Res 10 cells using feathered radial eraser
+        val sharpness = featherSharpness.coerceIn(0.2f, 0.95f)
         projectedCells.forEach { cell ->
             val clearRadius = cell.radiusPx * 1.65f
             val radialEraser = Brush.radialGradient(
                 0.0f to Color.Black,
-                0.65f to Color.Black.copy(alpha = 0.92f),
+                sharpness to Color.Black.copy(alpha = 0.92f),
                 1.0f to Color.Transparent,
                 center = cell.center,
                 radius = clearRadius
@@ -80,6 +104,72 @@ fun FogOverlayCanvas(
                     )
                 }
             }
+        }
+
+        // 4. Privacy Citadel Cloak: Render opaque shield seals over active citadel zones
+        projectedCitadels.forEach { citadel ->
+            if (citadel.isCloakActive) {
+                val sealFill = Color(0xFF141419)
+                val outerStroke = Stroke(width = 2.dp.toPx())
+                val innerStroke = Stroke(width = 1.dp.toPx())
+
+                // Draw solid masking circle over the cleared roads to protect home address
+                drawCircle(
+                    color = sealFill,
+                    radius = citadel.radiusPx,
+                    center = citadel.center
+                )
+
+                // Double cyan border
+                drawCircle(
+                    color = MatrixCyan.copy(alpha = 0.85f),
+                    radius = citadel.radiusPx,
+                    center = citadel.center,
+                    style = outerStroke
+                )
+                drawCircle(
+                    color = MatrixCyan.copy(alpha = 0.40f),
+                    radius = citadel.radiusPx * 0.92f,
+                    center = citadel.center,
+                    style = innerStroke
+                )
+
+                // Draw central octagonal citadel seal icon
+                val iconRadius = 14.dp.toPx()
+                val octPath = Path()
+                for (i in 0 until 8) {
+                    val angle = (i * Math.PI / 4.0).toFloat()
+                    val x = citadel.center.x + iconRadius * cos(angle)
+                    val y = citadel.center.y + iconRadius * sin(angle)
+                    if (i == 0) octPath.moveTo(x, y) else octPath.lineTo(x, y)
+                }
+                octPath.close()
+
+                drawPath(
+                    path = octPath,
+                    color = MatrixCyan,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            }
+        }
+
+        // 5. Discoverable Fog Relics: Render beacon pins
+        projectedRelics.forEach { relic ->
+            val beaconColor = if (relic.isDiscovered) MatrixCyan else Color(0xFFFFD600)
+            val pulseRadius = 12.dp.toPx()
+
+            // Outer pulse ring
+            drawCircle(
+                color = beaconColor.copy(alpha = 0.35f),
+                radius = pulseRadius,
+                center = relic.center
+            )
+            // Center pin
+            drawCircle(
+                color = beaconColor,
+                radius = 5.dp.toPx(),
+                center = relic.center
+            )
         }
     }
 }

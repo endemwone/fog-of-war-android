@@ -28,7 +28,12 @@ The entire planet starts concealed under a 90%–100% pitch-black atmospheric sh
 |---|---|---|
 | **Milestone 1: The Interactive Map & Fog Mask Loop** | **DONE** | MapLibre Dark Vector style (`openfreemap.org`), Compose Canvas overlay with `BlendMode.Clear`, radial gradient feathering, axial spatial grid coordinate converter, interactive scout brush, and glassmorphic bottom HUD. |
 | **Milestone 2: Persistent GPS & Anti-Drift Service** | **DONE** | Room SQLite database (`unlocked_cells`), zero-stutter in-memory `ConcurrentHashMap` cache, foreground `FogTrackerService`, anti-drift filtering (accuracy, speed, displacement gates), non-destructive multi-stroke undo, real-time user radar beacon, and adaptive app icon. |
-| **Milestone 3: Google Timeline Importer & Zone Analytics** | **ACTIVE** | Modern Android `Timeline.json` streaming parser (`semanticSegments` path & visit ingestion), batch Room insertion (5,000 items/chunk), persistent Home Base coordinates (5km radius sector), real-time `% Explored` zone calculator, total area ($km^2$) cleared metrics, and interactive statistics sheet. |
+| **Milestone 3: Google Timeline Importer & Zone Analytics** | **DONE** | Modern Android `Timeline.json` streaming parser (`semanticSegments` path & visit ingestion), batch Room insertion (5,000 items/chunk), persistent Home Base coordinates (5km radius sector), real-time `% Explored` zone calculator, and total area ($km^2$) cleared metrics. |
+| **Milestone 4: 4-Tab Navigation Scaffold & Preferences** | **DONE** | 4-Tab navigation suite (`Scout`, `Expeditions`, `Intelligence`, `Settings`) with zero-destroy MapLibre viewport retention and reactive Jetpack `DataStore` telemetry/shader preferences. |
+| **Milestone 5: Privacy Citadels & Adaptive Speed Burn** | **DONE** | Room v2 SQLite migration (`citadel_zones`, `fog_relics`), anti-doxxing Privacy Citadel seals on canvas, and speed-adaptive clearance radii (Walking: 1.25x, Cycling: 1.0x, Transit: 0.65x). |
+| **Milestone 6: Expeditions & Uncharted Alley Sweeper** | **DONE** | Procedural fog island / uncharted pocket generator (`ExpeditionEngine`), proximity radar, and discoverable beacon pins. |
+| **Milestone 7: Intelligence & Time-Lapse Chronicle** | **DONE** | Level 1–6 RPG progression tiers (`RankCalculator`), 5km sector ledger, and historical time-lapse playback scrubber. |
+| **Milestone 8: System Settings & Auto-Pilot Hub** | **DONE** | Android `AccessibilityService` automation (`TimelineExportAccessibilityService`) automating `Settings -> Location -> Location services -> Timeline -> Export -> Save`, telemetry profile gates, shader sliders, and database purge tools. |
 
 ---
 

@@ -92,6 +92,8 @@ class FogTrackerService : Service() {
     private lateinit var locationCallback: LocationCallback
     private lateinit var trackerEngine: GpsTrackerEngine
     private lateinit var notificationManager: NotificationManager
+    private var reconSettingsDataStore: com.fogofwar.explorer.data.preferences.ReconSettingsDataStore? = null
+    private var currentProfile = com.fogofwar.explorer.data.preferences.TrackingProfile.BALANCED_RIDE
 
     override fun onCreate() {
         super.onCreate()
@@ -101,6 +103,21 @@ class FogTrackerService : Service() {
         val spatialIndexer = SpatialIndexerFactory.get()
         trackerEngine = GpsTrackerEngine(spatialIndexer)
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+
+        reconSettingsDataStore = com.fogofwar.explorer.data.preferences.ReconSettingsDataStore(this)
+        serviceScope.launch {
+            reconSettingsDataStore?.settingsFlow?.collect { settings ->
+                trackerEngine.maxAccuracyMeters = settings.maxAccuracyMeters
+                trackerEngine.minDisplacementMeters = settings.minDisplacementMeters
+                trackerEngine.speedGovernorMs = settings.speedGovernorMs
+                if (settings.trackingProfile != currentProfile) {
+                    currentProfile = settings.trackingProfile
+                    if (TrackerServiceState.isTracking.value) {
+                        requestLocationUpdates()
+                    }
+                }
+            }
+        }
 
         locationCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
@@ -172,10 +189,10 @@ class FogTrackerService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun requestLocationUpdates() {
-        // High-accuracy continuous streaming without artificial distance lockout
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
-            .setMinUpdateIntervalMillis(1000L)
-            .setMinUpdateDistanceMeters(0f) // Receive stream, GpsTrackerEngine handles smart 15m displacement filter
+        val interval = currentProfile.intervalMillis
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, interval)
+            .setMinUpdateIntervalMillis((interval / 2).coerceAtLeast(500L))
+            .setMinUpdateDistanceMeters(0f)
             .setWaitForAccurateLocation(false)
             .build()
 
@@ -195,8 +212,8 @@ class FogTrackerService : Service() {
         serviceScope.launch {
             TrackerServiceState.setLocation(location)
 
-            if (location.hasAccuracy() && location.accuracy > GpsTrackerEngine.MAX_ACCURACY_METERS) {
-                TrackerServiceState.setStatusText("WEAK SIGNAL (±%.0fm > 25m)".format(location.accuracy))
+            if (location.hasAccuracy() && location.accuracy > trackerEngine.maxAccuracyMeters) {
+                TrackerServiceState.setStatusText("WEAK SIGNAL (±%.0fm > %.0fm)".format(location.accuracy, trackerEngine.maxAccuracyMeters))
             } else {
                 TrackerServiceState.setStatusText("GPS LOCKED (±%.1fm)".format(location.accuracy))
             }
@@ -205,7 +222,16 @@ class FogTrackerService : Service() {
 
             if (unlockedCells.isNotEmpty()) {
                 val app = application as? FogOfWarApplication
-                app?.repository?.unlockCells(unlockedCells, recordForUndo = false)
+                val clearanceScale = if (location.hasSpeed()) {
+                    trackerEngine.calculateClearanceScale(location.speed)
+                } else {
+                    1.0f
+                }
+                app?.repository?.unlockCells(
+                    unlockedCells,
+                    recordForUndo = false,
+                    clearanceScale = clearanceScale
+                )
 
                 val count = app?.repository?.unlockedCells?.value?.size ?: 0
                 val text = "Recon Active: $count total hexes cleared (±%.1fm)".format(location.accuracy)

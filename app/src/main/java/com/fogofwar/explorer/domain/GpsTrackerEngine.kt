@@ -66,6 +66,18 @@ class GpsTrackerEngine(private val spatialIndexer: SpatialIndexer) {
     private var lastAcceptedPoint: GpsPoint? = null
     private var lastCellId: Long? = null
 
+    var maxAccuracyMeters: Float = MAX_ACCURACY_METERS
+    var minDisplacementMeters: Float = MIN_DISPLACEMENT_METERS
+    var speedGovernorMs: Float = MAX_SPEED_MS
+
+    fun calculateClearanceScale(speed: Float): Float {
+        return when {
+            speed < 3.5f -> 1.25f // Walking (<12.6 km/h) -> ~65m deep recon radius
+            speed <= 14.0f -> 1.00f // Cycling / Motorcycle (12-50 km/h) -> ~45m road corridor
+            else -> 0.65f // Fast Transit (>50 km/h) -> tight lane cut
+        }
+    }
+
     /**
      * Processes Android framework Location.
      */
@@ -77,11 +89,11 @@ class GpsTrackerEngine(private val spatialIndexer: SpatialIndexer) {
      * Core Anti-Drift and Interpolation logic operating on decoupled GpsPoint.
      */
     fun processPoint(point: GpsPoint): List<Long> {
-        // 1. Accuracy Filter: Allow initial indoor lock up to 45m; require <25m for ongoing movement
+        // 1. Accuracy Filter: Allow initial indoor lock up to 45m; require < maxAccuracyMeters for ongoing movement
         val allowedAccuracy = if (lastAcceptedPoint == null) {
             MAX_INITIAL_ACCURACY_METERS
         } else {
-            MAX_ACCURACY_METERS
+            maxAccuracyMeters
         }
 
         if (!point.hasAccuracy || point.accuracy > allowedAccuracy) {
@@ -89,15 +101,15 @@ class GpsTrackerEngine(private val spatialIndexer: SpatialIndexer) {
             return emptyList()
         }
 
-        // 2. Speed Filter: Cap movement at 90 km/h (25 m/s)
-        if (point.hasSpeed && point.speed > MAX_SPEED_MS) {
-            Log.d(TAG, "Rejected location due to excess speed: ${point.speed} m/s > ${MAX_SPEED_MS} m/s")
+        // 2. Speed Filter: Cap movement at speedGovernorMs
+        if (point.hasSpeed && point.speed > speedGovernorMs) {
+            Log.d(TAG, "Rejected location due to excess speed: ${point.speed} m/s > ${speedGovernorMs} m/s")
             return emptyList()
         }
 
         val prevPoint = lastAcceptedPoint
-        // 3. Displacement Filter: Require at least 15m displacement after the initial point
-        if (prevPoint != null && prevPoint.distanceTo(point) < MIN_DISPLACEMENT_METERS) {
+        // 3. Displacement Filter: Require at least minDisplacementMeters after the initial point
+        if (prevPoint != null && prevPoint.distanceTo(point) < minDisplacementMeters) {
             Log.d(TAG, "Rejected location due to sub-15m displacement: ${prevPoint.distanceTo(point)}m")
             return emptyList()
         }
