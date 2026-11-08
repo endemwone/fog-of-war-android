@@ -274,7 +274,15 @@ fun MapWithFogContainer(
             modifier = Modifier.fillMaxSize(),
             mapViewportState = mapViewportState,
             scaleBar = {},
-            compass = {}
+            compass = {},
+            onMapLongClickListener = { point ->
+                if (!isScoutBrushEnabled) {
+                    onMapLongPress?.invoke(point)
+                    true
+                } else {
+                    false
+                }
+            }
         ) {
             // Bind native map instance and listen to camera movement
             MapEffect(Unit) { mapView ->
@@ -320,13 +328,6 @@ fun MapWithFogContainer(
                 .fillMaxSize()
                 .pointerInput(isScoutBrushEnabled) {
                     detectTapGestures(
-                        onLongPress = { offset ->
-                            val map = nativeMapInstance ?: return@detectTapGestures
-                            val point = map.coordinateForPixel(ScreenCoordinate(offset.x.toDouble(), offset.y.toDouble()))
-                            if (point != null) {
-                                onMapLongPress?.invoke(point)
-                            }
-                        },
                         onTap = { offset ->
                             val map = nativeMapInstance ?: return@detectTapGestures
                             val point = map.coordinateForPixel(ScreenCoordinate(offset.x.toDouble(), offset.y.toDouble()))
@@ -389,19 +390,7 @@ fun MapWithFogContainer(
                     )
                 }
         } else {
-            Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = { offset ->
-                            val map = nativeMapInstance ?: return@detectTapGestures
-                            val point = map.coordinateForPixel(ScreenCoordinate(offset.x.toDouble(), offset.y.toDouble()))
-                            if (point != null) {
-                                onMapLongPress?.invoke(point)
-                            }
-                        }
-                    )
-                }
+            Modifier.fillMaxSize()
         }
 
         FogOverlayCanvas(
