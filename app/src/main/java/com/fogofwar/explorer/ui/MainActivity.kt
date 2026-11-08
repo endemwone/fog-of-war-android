@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -22,8 +23,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fogofwar.explorer.FogOfWarApplication
 import com.fogofwar.explorer.data.ExplorationRepository
+import com.fogofwar.explorer.data.HomeBaseManager
+import com.fogofwar.explorer.domain.SectorMetricsCalculator
 import com.fogofwar.explorer.domain.SpatialIndexer
 import com.fogofwar.explorer.domain.SpatialIndexerFactory
+import com.fogofwar.explorer.domain.TimelineImporter
 import com.fogofwar.explorer.service.FogTrackerService
 import com.fogofwar.explorer.service.TrackerServiceState
 import com.fogofwar.explorer.ui.hud.BottomHudOverlay
@@ -33,6 +37,9 @@ import com.fogofwar.explorer.ui.theme.FogOfWarTheme
 import com.fogofwar.explorer.ui.theme.OledPitchBlack
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.maplibre.android.geometry.LatLng
 
 class MainActivity : ComponentActivity() {
@@ -63,7 +70,11 @@ fun FogOfWarApp(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val fusedLocationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
+    val homeBaseManager = remember { HomeBaseManager(context) }
+    val sectorCalculator = remember { SectorMetricsCalculator(spatialIndexer) }
+    val timelineImporter = remember { TimelineImporter(spatialIndexer) }
 
     // Live GPS telemetry from TrackerServiceState
     val serviceLocation by TrackerServiceState.lastGpsLocation.collectAsStateWithLifecycle()
@@ -75,6 +86,56 @@ fun FogOfWarApp(
     val canUndo by repository.canUndo.collectAsStateWithLifecycle()
 
     var userGpsLocation by remember { mutableStateOf<Location?>(null) }
+    var persistentHomeBase by remember { mutableStateOf(homeBaseManager.getHomeBase()) }
+
+    // Timeline import state
+    var isImportingTimeline by remember { mutableStateOf(false) }
+    var importStatusText by remember { mutableStateOf<String?>(null) }
+
+    val timelineFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            coroutineScope.launch(Dispatchers.IO) {
+                isImportingTimeline = true
+                importStatusText = "Streaming Timeline.json archive..."
+                try {
+                    val stream = context.contentResolver.openInputStream(uri)
+                    if (stream != null) {
+                        val importedTotal = timelineImporter.parseTimelineStream(
+                            inputStream = stream,
+                            onProgress = { progress ->
+                                withContext(Dispatchers.Main) {
+                                    importStatusText = if (progress.isComplete) {
+                                        "Import complete! ${progress.cellsGenerated} footprints added."
+                                    } else {
+                                        "Importing: ${progress.pointsParsed} points (${progress.cellsGenerated} hexes)..."
+                                    }
+                                }
+                            },
+                            onBatchReady = { batch ->
+                                repository.importBatchCells(batch)
+                            }
+                        )
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Import complete: $importedTotal cells cleared!", Toast.LENGTH_LONG).show()
+                            isImportingTimeline = false
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            importStatusText = "Unable to read selected file"
+                            isImportingTimeline = false
+                        }
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        importStatusText = "Error: ${e.message}"
+                        isImportingTimeline = false
+                    }
+                }
+            }
+        }
+    }
 
     // Update userGpsLocation whenever service delivers a fresh location
     LaunchedEffect(serviceLocation) {
@@ -220,10 +281,17 @@ fun FogOfWarApp(
                 .windowInsetsPadding(WindowInsets.statusBars)
         )
 
+        // Compute real-time 5km sector metrics around Home Base
+        val effectiveHomeLat = persistentHomeBase.latitude
+        val effectiveHomeLng = persistentHomeBase.longitude
+        val sectorStats = remember(unlockedCellIds, effectiveHomeLat, effectiveHomeLng) {
+            sectorCalculator.computeStats(effectiveHomeLat, effectiveHomeLng, unlockedCellIds, radiusKm = 5.0)
+        }
+
         // 3. Bottom Glassmorphic HUD
         BottomHudOverlay(
             unlockedCount = unlockedCellIds.size,
-            totalSectorHexes = 420,
+            sectorStats = sectorStats,
             isReconActive = isReconActive,
             onToggleRecon = { toggleReconService() },
             isScoutBrushEnabled = isScoutBrushEnabled,
@@ -249,6 +317,8 @@ fun FogOfWarApp(
             onSetHomeToCurrentGps = {
                 val loc = userLatLng
                 if (loc != null) {
+                    homeBaseManager.setHomeBase(loc.latitude, loc.longitude)
+                    persistentHomeBase = homeBaseManager.getHomeBase()
                     repository.clearAll()
                     val realHome = seedHomeBaseCluster(spatialIndexer, loc.latitude, loc.longitude)
                     repository.unlockCells(realHome, recordForUndo = false)
@@ -271,6 +341,11 @@ fun FogOfWarApp(
                 val freshHome = seedHomeBaseCluster(spatialIndexer, lat, lng)
                 repository.unlockCells(freshHome, recordForUndo = false)
                 selectedCellId = freshHome.firstOrNull() ?: 0L
+            },
+            isImportingTimeline = isImportingTimeline,
+            importStatusText = importStatusText,
+            onImportTimelineClicked = {
+                timelineFilePicker.launch(arrayOf("application/json", "*/*"))
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)

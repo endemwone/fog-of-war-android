@@ -12,6 +12,7 @@ h3 = "4.1.1"
 room = "2.6.1"
 playServicesLocation = "21.3.0"
 junit = "4.13.2"
+gson = "2.11.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -40,6 +41,7 @@ androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = 
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
+google-gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

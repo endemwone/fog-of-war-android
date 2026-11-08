@@ -45,6 +45,25 @@ class ExplorationRepository(
     }
 
     /**
+     * Efficiently ingests a batch of cells from Timeline import without triggering per-cell overhead.
+     */
+    suspend fun importBatchCells(cellIds: Collection<Long>): Int {
+        if (cellIds.isEmpty()) return 0
+        val newCells = cellIds.filter { memorySet.add(it) }
+        if (newCells.isNotEmpty()) {
+            _unlockedCells.value = memorySet.toSet()
+            try {
+                val now = System.currentTimeMillis()
+                val entities = newCells.map { UnlockedCellEntity(cellId = it, unlockedAtTimestamp = now) }
+                dao.insertCells(entities)
+            } catch (e: Exception) {
+                Log.e("ExplorationRepository", "Error batch inserting imported cells: ${e.message}", e)
+            }
+        }
+        return newCells.size
+    }
+
+    /**
      * Unlocks cells and optionally records them as an undoable brush stroke.
      */
     fun unlockCells(cellIds: Collection<Long>, recordForUndo: Boolean = false): List<Long> {

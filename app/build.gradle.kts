@@ -51,6 +51,7 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 
     packaging {
@@ -92,6 +93,7 @@ dependencies {
 
     // Play Services Location
     implementation(libs.play.services.location)
+    implementation(libs.google.gson)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

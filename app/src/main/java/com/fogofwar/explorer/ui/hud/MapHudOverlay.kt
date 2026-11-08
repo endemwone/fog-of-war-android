@@ -114,7 +114,7 @@ fun TopTelemetryBar(
 @Composable
 fun BottomHudOverlay(
     unlockedCount: Int,
-    totalSectorHexes: Int = 420,
+    sectorStats: com.fogofwar.explorer.domain.SectorStats,
     isReconActive: Boolean,
     onToggleRecon: () -> Unit,
     isScoutBrushEnabled: Boolean,
@@ -129,17 +129,15 @@ fun BottomHudOverlay(
     onSetHomeToCurrentGps: () -> Unit,
     onSeedDemoCorridor: () -> Unit,
     onResetHomeCluster: () -> Unit,
+    isImportingTimeline: Boolean,
+    importStatusText: String?,
+    onImportTimelineClicked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isExpanded by remember { mutableStateOf(false) }
 
-    val exploredPercentage = remember(unlockedCount, totalSectorHexes) {
-        val pct = (unlockedCount.toFloat() / totalSectorHexes.toFloat()) * 100f
-        minOf(100f, pct)
-    }
-
     val animatedProgress by animateFloatAsState(
-        targetValue = exploredPercentage / 100f,
+        targetValue = minOf(1.0f, sectorStats.sectorExploredPercent / 100f),
         label = "ExploredProgress"
     )
 
@@ -177,7 +175,7 @@ fun BottomHudOverlay(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "%.1f%%".format(exploredPercentage),
+                            text = "%.2f%%".format(sectorStats.sectorExploredPercent),
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace
@@ -185,7 +183,7 @@ fun BottomHudOverlay(
                             color = PrimaryNeonEmerald
                         )
                         Text(
-                            text = "($unlockedCount hexes)",
+                            text = "(${sectorStats.homeSectorUnlockedCells}/${sectorStats.totalSectorCells})",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = FontFamily.Monospace
                             ),
@@ -229,7 +227,65 @@ fun BottomHudOverlay(
                 trackColor = GlassSlateCard
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            // Global exploration summary banner
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "TOTAL FOOTPRINT: ${sectorStats.totalUnlockedCells} HEXES",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp
+                    ),
+                    color = TextSecondary
+                )
+                Text(
+                    text = "AREA: %.2f KM²".format(sectorStats.totalAreaKm2),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp
+                    ),
+                    color = MatrixCyan
+                )
+            }
+
+            // Timeline import progress ticker
+            if (isImportingTimeline || importStatusText != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = GlassSlateCard,
+                    border = BorderStroke(1.dp, if (isImportingTimeline) MatrixCyan else BorderDark),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isImportingTimeline) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                color = MatrixCyan,
+                                strokeWidth = 1.5.dp
+                            )
+                        }
+                        Text(
+                            text = importStatusText ?: "Processing timeline archive...",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp
+                            ),
+                            color = MatrixCyan
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Action & Settings Row (Brush, Undo, Shroud Mode, Grid, Drawer)
             Row(
@@ -355,6 +411,29 @@ fun BottomHudOverlay(
                     ) {
                         Text(
                             text = if (hasGpsFix) "RELOCATE HOME TO CURRENT GPS" else "ACQUIRING GPS POSITION...",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Import Google Maps Timeline.json Button
+                    Button(
+                        onClick = onImportTimelineClicked,
+                        enabled = !isImportingTimeline,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GlassSlateCard,
+                            contentColor = MatrixCyan
+                        ),
+                        border = BorderStroke(1.dp, MatrixCyan)
+                    ) {
+                        Text(
+                            text = if (isImportingTimeline) "IMPORTING TIMELINE ARCHIVE..." else "IMPORT GOOGLE TIMELINE.JSON",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold
