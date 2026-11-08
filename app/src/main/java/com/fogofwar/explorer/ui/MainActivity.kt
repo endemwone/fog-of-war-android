@@ -57,15 +57,16 @@ import com.fogofwar.explorer.ui.navigation.FogBottomNavBar
 import com.fogofwar.explorer.ui.navigation.ScreenRoute
 import com.fogofwar.explorer.ui.settings.SettingsScreen
 import com.fogofwar.explorer.ui.theme.FogOfWarTheme
+import com.fogofwar.explorer.data.preferences.MapVisualStyle
 import com.fogofwar.explorer.ui.theme.MatrixCyan
 import com.fogofwar.explorer.ui.theme.NeonEmerald
 import com.fogofwar.explorer.ui.theme.OledPitchBlack
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.mapbox.geojson.Point
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.maplibre.android.geometry.LatLng
 
 class MainActivity : ComponentActivity() {
 
@@ -144,7 +145,7 @@ fun FogOfWarApp(
 
     // Citadel Creation Modal State
     var showCitadelDialog by remember { mutableStateOf(false) }
-    var citadelTargetLatLng by remember { mutableStateOf<LatLng?>(null) }
+    var citadelTargetPoint by remember { mutableStateOf<Point?>(null) }
     var citadelLabelInput by remember { mutableStateOf("Home Base") }
     var citadelRadiusMeters by remember { mutableFloatStateOf(200f) }
 
@@ -253,8 +254,8 @@ fun FogOfWarApp(
         }
     }
 
-    val userLatLng = remember(userGpsLocation) {
-        userGpsLocation?.let { LatLng(it.latitude, it.longitude) }
+    val userLocationPoint = remember(userGpsLocation) {
+        userGpsLocation?.let { Point.fromLngLat(it.longitude, it.latitude) }
     }
 
     // Auto-seed initial cluster around user's real GPS position once discovered
@@ -306,12 +307,13 @@ fun FogOfWarApp(
         }
     }
 
-    val initialCenter = remember {
-        userLatLng ?: LatLng(10.6762, 75.9703)
-    }
-
     val effectiveHomeLat = persistentHomeBase.latitude
     val effectiveHomeLng = persistentHomeBase.longitude
+
+    val initialCenter = remember {
+        userLocationPoint ?: Point.fromLngLat(effectiveHomeLng, effectiveHomeLat)
+    }
+
     val sectorStats = remember(unlockedCellIds, effectiveHomeLat, effectiveHomeLng) {
         sectorCalculator.computeStats(effectiveHomeLat, effectiveHomeLng, unlockedCellIds, radiusKm = 5.0)
     }
@@ -325,8 +327,10 @@ fun FogOfWarApp(
         MapWithFogContainer(
             unlockedCellIds = unlockedCellIds,
             spatialIndexer = spatialIndexer,
-            userLocation = userLatLng,
+            userLocation = userLocationPoint,
             initialCenter = initialCenter,
+            mapVisualStyle = settings.mapVisualStyle,
+            cameraPitchDegrees = settings.cameraPitchDegrees,
             fogOpacity = settings.fogOpacity,
             featherSharpness = settings.featherSharpness,
             showHexGrid = settings.showHexGrid,
@@ -346,10 +350,19 @@ fun FogOfWarApp(
             onSelectedCellChanged = { cell ->
                 selectedCellId = cell
             },
-            onMapLongPress = { latLng ->
-                citadelTargetLatLng = latLng
+            onMapLongPress = { point ->
+                citadelTargetPoint = point
                 citadelLabelInput = "Privacy Citadel ${citadels.size + 1}"
                 showCitadelDialog = true
+            },
+            onCycleMapStyle = {
+                val styles = MapVisualStyle.entries
+                val nextIndex = (styles.indexOf(settings.mapVisualStyle) + 1) % styles.size
+                coroutineScope.launch { dataStore.updateMapVisualStyle(styles[nextIndex]) }
+            },
+            onToggleCameraPitch = {
+                val newPitch = if (settings.cameraPitchDegrees > 5f) 0.0f else 40.0f
+                coroutineScope.launch { dataStore.updateCameraPitch(newPitch) }
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -394,14 +407,14 @@ fun FogOfWarApp(
                     onToggleHexGrid = {
                         coroutineScope.launch { dataStore.updateShowHexGrid(!settings.showHexGrid) }
                     },
-                    hasGpsFix = userLatLng != null,
+                    hasGpsFix = userLocationPoint != null,
                     onSetHomeToCurrentGps = {
-                        val loc = userLatLng
+                        val loc = userLocationPoint
                         if (loc != null) {
-                            homeBaseManager.setHomeBase(loc.latitude, loc.longitude)
+                            homeBaseManager.setHomeBase(loc.latitude(), loc.longitude())
                             persistentHomeBase = homeBaseManager.getHomeBase()
                             repository.clearAll()
-                            val realHome = seedHomeBaseCluster(spatialIndexer, loc.latitude, loc.longitude)
+                            val realHome = seedHomeBaseCluster(spatialIndexer, loc.latitude(), loc.longitude())
                             repository.unlockCells(realHome, recordForUndo = false)
                             selectedCellId = realHome.firstOrNull() ?: 0L
                             Toast.makeText(context, "Home base relocated to current GPS position!", Toast.LENGTH_SHORT).show()
@@ -410,15 +423,15 @@ fun FogOfWarApp(
                         }
                     },
                     onSeedDemoCorridor = {
-                        val centerLat = userLatLng?.latitude ?: 10.6762
-                        val centerLng = userLatLng?.longitude ?: 75.9703
+                        val centerLat = userLocationPoint?.latitude() ?: 10.6762
+                        val centerLng = userLocationPoint?.longitude() ?: 75.9703
                         val demoCells = seedDemoCorridor(spatialIndexer, centerLat, centerLng, unlockedCellIds)
                         repository.unlockCells(demoCells, recordForUndo = true)
                     },
                     onResetHomeCluster = {
                         repository.clearAll()
-                        val lat = userLatLng?.latitude ?: 10.6762
-                        val lng = userLatLng?.longitude ?: 75.9703
+                        val lat = userLocationPoint?.latitude() ?: 10.6762
+                        val lng = userLocationPoint?.longitude() ?: 75.9703
                         val freshHome = seedHomeBaseCluster(spatialIndexer, lat, lng)
                         repository.unlockCells(freshHome, recordForUndo = false)
                         selectedCellId = freshHome.firstOrNull() ?: 0L
@@ -452,8 +465,8 @@ fun FogOfWarApp(
             ScreenRoute.Expeditions.route -> {
                 ExpeditionsScreen(
                     repository = repository,
-                    currentLat = userLatLng?.latitude ?: effectiveHomeLat,
-                    currentLng = userLatLng?.longitude ?: effectiveHomeLng,
+                    currentLat = userLocationPoint?.latitude() ?: effectiveHomeLat,
+                    currentLng = userLocationPoint?.longitude() ?: effectiveHomeLng,
                     onTrackOnMap = { lat, lng ->
                         currentRoute = ScreenRoute.Scout.route
                     },
@@ -505,8 +518,8 @@ fun FogOfWarApp(
     }
 
     // Modal: Create Privacy Citadel Zone
-    if (showCitadelDialog && citadelTargetLatLng != null) {
-        val target = citadelTargetLatLng!!
+    if (showCitadelDialog && citadelTargetPoint != null) {
+        val target = citadelTargetPoint!!
         AlertDialog(
             onDismissRequest = { showCitadelDialog = false },
             title = {
@@ -556,8 +569,8 @@ fun FogOfWarApp(
                         coroutineScope.launch {
                             repository.addCitadel(
                                 label = citadelLabelInput.ifBlank { "Privacy Citadel" },
-                                lat = target.latitude,
-                                lng = target.longitude,
+                                lat = target.latitude(),
+                                lng = target.longitude(),
                                 radiusMeters = citadelRadiusMeters
                             )
                             Toast.makeText(context, "Privacy Citadel Cloak Activated!", Toast.LENGTH_SHORT).show()

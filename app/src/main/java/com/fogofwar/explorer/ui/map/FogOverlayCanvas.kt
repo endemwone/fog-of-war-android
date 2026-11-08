@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.fogofwar.explorer.ui.theme.AbyssShroud100
@@ -24,6 +25,7 @@ data class ProjectedCell(
     val cellId: Long,
     val center: Offset,
     val radiusPx: Float,
+    val clearanceScale: Float = 1.0f,
     val hexPolygon: Path? = null
 )
 
@@ -44,16 +46,17 @@ data class ProjectedRelic(
 )
 
 /**
- * 60FPS Fog of War mask rendered directly over MapLibreView.
+ * 60FPS Fog of War mask rendered directly over Mapbox MapView.
  * Uses CompositingStrategy.Offscreen with BlendMode.Clear to carve
  * smooth, feathered radial gradient corridors through the OLED shroud.
- * Also supports Privacy Citadel Cloaking Seals and Discoverable Relic Beacons.
+ * Also supports 3D Camera Pitch Foreshortening, Privacy Citadel Cloaks, and Discoverable Relics.
  */
 @Composable
 fun FogOverlayCanvas(
     projectedCells: List<ProjectedCell>,
     fogOpacity: Float = 0.90f,
     featherSharpness: Float = 0.65f,
+    cameraPitch: Float = 0.0f,
     showHexGrid: Boolean = true,
     projectedCitadels: List<ProjectedCitadel> = emptyList(),
     projectedRelics: List<ProjectedRelic> = emptyList(),
@@ -73,10 +76,14 @@ fun FogOverlayCanvas(
         }
         drawRect(color = shroudColor)
 
+        // Calculate 3D perspective foreshortening factor for tilted cameras
+        val pitchRad = Math.toRadians(cameraPitch.toDouble().coerceIn(0.0, 60.0))
+        val verticalScale = cos(pitchRad).toFloat().coerceAtLeast(0.45f)
+
         // 2. Punch out unlocked H3 Res 10 cells using feathered radial eraser
         val sharpness = featherSharpness.coerceIn(0.2f, 0.95f)
         projectedCells.forEach { cell ->
-            val clearRadius = cell.radiusPx * 1.65f
+            val clearRadius = cell.radiusPx * 1.65f * cell.clearanceScale
             val radialEraser = Brush.radialGradient(
                 0.0f to Color.Black,
                 sharpness to Color.Black.copy(alpha = 0.92f),
@@ -84,12 +91,26 @@ fun FogOverlayCanvas(
                 center = cell.center,
                 radius = clearRadius
             )
-            drawCircle(
-                brush = radialEraser,
-                radius = clearRadius,
-                center = cell.center,
-                blendMode = BlendMode.Clear
-            )
+
+            if (verticalScale < 0.98f) {
+                withTransform({
+                    scale(scaleX = 1.0f, scaleY = verticalScale, pivot = cell.center)
+                }) {
+                    drawCircle(
+                        brush = radialEraser,
+                        radius = clearRadius,
+                        center = cell.center,
+                        blendMode = BlendMode.Clear
+                    )
+                }
+            } else {
+                drawCircle(
+                    brush = radialEraser,
+                    radius = clearRadius,
+                    center = cell.center,
+                    blendMode = BlendMode.Clear
+                )
+            }
         }
 
         // 3. Render glowing H3 Resolution 10 hexagonal boundaries
@@ -113,43 +134,49 @@ fun FogOverlayCanvas(
                 val outerStroke = Stroke(width = 2.dp.toPx())
                 val innerStroke = Stroke(width = 1.dp.toPx())
 
-                // Draw solid masking circle over the cleared roads to protect home address
-                drawCircle(
-                    color = sealFill,
-                    radius = citadel.radiusPx,
-                    center = citadel.center
-                )
+                withTransform({
+                    if (verticalScale < 0.98f) {
+                        scale(scaleX = 1.0f, scaleY = verticalScale, pivot = citadel.center)
+                    }
+                }) {
+                    // Draw solid masking circle over the cleared roads to protect home address
+                    drawCircle(
+                        color = sealFill,
+                        radius = citadel.radiusPx,
+                        center = citadel.center
+                    )
 
-                // Double cyan border
-                drawCircle(
-                    color = MatrixCyan.copy(alpha = 0.85f),
-                    radius = citadel.radiusPx,
-                    center = citadel.center,
-                    style = outerStroke
-                )
-                drawCircle(
-                    color = MatrixCyan.copy(alpha = 0.40f),
-                    radius = citadel.radiusPx * 0.92f,
-                    center = citadel.center,
-                    style = innerStroke
-                )
+                    // Double cyan border
+                    drawCircle(
+                        color = MatrixCyan.copy(alpha = 0.85f),
+                        radius = citadel.radiusPx,
+                        center = citadel.center,
+                        style = outerStroke
+                    )
+                    drawCircle(
+                        color = MatrixCyan.copy(alpha = 0.40f),
+                        radius = citadel.radiusPx * 0.92f,
+                        center = citadel.center,
+                        style = innerStroke
+                    )
 
-                // Draw central octagonal citadel seal icon
-                val iconRadius = 14.dp.toPx()
-                val octPath = Path()
-                for (i in 0 until 8) {
-                    val angle = (i * Math.PI / 4.0).toFloat()
-                    val x = citadel.center.x + iconRadius * cos(angle)
-                    val y = citadel.center.y + iconRadius * sin(angle)
-                    if (i == 0) octPath.moveTo(x, y) else octPath.lineTo(x, y)
+                    // Draw central octagonal citadel seal icon
+                    val iconRadius = 14.dp.toPx()
+                    val octPath = Path()
+                    for (i in 0 until 8) {
+                        val angle = (i * Math.PI / 4.0).toFloat()
+                        val x = citadel.center.x + iconRadius * cos(angle)
+                        val y = citadel.center.y + iconRadius * sin(angle)
+                        if (i == 0) octPath.moveTo(x, y) else octPath.lineTo(x, y)
+                    }
+                    octPath.close()
+
+                    drawPath(
+                        path = octPath,
+                        color = MatrixCyan,
+                        style = Stroke(width = 2.dp.toPx())
+                    )
                 }
-                octPath.close()
-
-                drawPath(
-                    path = octPath,
-                    color = MatrixCyan,
-                    style = Stroke(width = 2.dp.toPx())
-                )
             }
         }
 

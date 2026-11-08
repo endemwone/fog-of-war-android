@@ -1,9 +1,40 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+fun resolveMapboxToken(): String {
+    val envFile = File("C:/Users/aadel/.env")
+    if (envFile.exists()) {
+        val lines = envFile.readLines()
+        for (key in listOf("MAPBOX_TOKEN_PK=", "MAPBOX_PUBLIC_TOKEN=", "MAPBOX_TOKEN=")) {
+            for (line in lines) {
+                val trimmed = line.trim()
+                if (trimmed.startsWith(key)) {
+                    return trimmed
+                        .substringAfter(key)
+                        .trim()
+                        .removeSurrounding("\"")
+                        .removeSurrounding("'")
+                }
+            }
+        }
+    }
+    val localProps = File(rootDir, "local.properties")
+    if (localProps.exists()) {
+        val props = Properties().apply { load(localProps.inputStream()) }
+        props.getProperty("MAPBOX_TOKEN_PK")?.let { return it }
+        props.getProperty("MAPBOX_TOKEN")?.let { return it }
+    }
+    return System.getenv("MAPBOX_TOKEN_PK") ?: System.getenv("MAPBOX_TOKEN") ?: ""
+}
+
+val mapboxToken = resolveMapboxToken()
 
 android {
     namespace = "com.fogofwar.explorer"
@@ -17,6 +48,7 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resValue("string", "mapbox_access_token", mapboxToken)
     }
 
     buildTypes {
@@ -85,8 +117,9 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
 
-    // MapLibre Native SDK & Spatial Indexing
-    implementation(libs.maplibre.android.sdk)
+    // Mapbox Maps SDK v11 (Compose) & Spatial Indexing
+    implementation(libs.mapbox.maps.android)
+    implementation(libs.mapbox.maps.compose)
     implementation(libs.uber.h3)
 
     // Room Database

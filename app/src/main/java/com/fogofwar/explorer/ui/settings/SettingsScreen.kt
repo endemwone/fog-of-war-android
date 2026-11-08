@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fogofwar.explorer.data.CitadelZoneEntity
 import com.fogofwar.explorer.data.ExplorationRepository
+import com.fogofwar.explorer.data.preferences.MapVisualStyle
 import com.fogofwar.explorer.data.preferences.ReconSettings
 import com.fogofwar.explorer.data.preferences.ReconSettingsDataStore
 import com.fogofwar.explorer.data.preferences.TrackingProfile
@@ -329,7 +330,96 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. FOG SHADER & OPTICS
+            // 3. MAPBOX VECTOR ENGINE & 3D OPTICS
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color(0x3300F2FE), RoundedCornerShape(14.dp)),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF141419)),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "MAP ENGINE & OPTICS STYLE",
+                            color = MatrixCyan,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        MapVisualStyle.entries.forEach { style ->
+                            val isSelected = settings.mapVisualStyle == style
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        coroutineScope.launch {
+                                            dataStore.updateMapVisualStyle(style)
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            dataStore.updateMapVisualStyle(style)
+                                        }
+                                    },
+                                    colors = RadioButtonDefaults.colors(selectedColor = MatrixCyan)
+                                )
+                                Column(modifier = Modifier.padding(start = 8.dp)) {
+                                    Text(
+                                        text = style.title,
+                                        color = if (isSelected) Color.White else Color.LightGray,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = when (style) {
+                                            MapVisualStyle.STANDARD_3D_NIGHT -> "Dynamic 3D buildings, decluttered POIs, night lighting"
+                                            MapVisualStyle.OLED_DARK_MATTER -> "Ultra-minimalist monochrome dark vector map"
+                                            MapVisualStyle.SATELLITE_RECON_HYBRID -> "High-resolution satellite imagery under cleared fog"
+                                        },
+                                        color = Color.Gray,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Camera 3D Tilt Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(text = "3D Tactical Pitch (40°)", color = Color.White, fontSize = 13.sp)
+                                Text(text = "Perspective tilt with ellipse fog foreshortening", color = Color.Gray, fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = settings.cameraPitchDegrees > 5f,
+                                onCheckedChange = { isTilted ->
+                                    coroutineScope.launch {
+                                        dataStore.updateCameraPitch(if (isTilted) 40.0f else 0.0f)
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(checkedThumbColor = MatrixCyan, checkedTrackColor = Color(0x3300F2FE))
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. FOG SHADER & OPTICS
             item {
                 Card(
                     modifier = Modifier

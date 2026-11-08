@@ -44,6 +44,21 @@ enum class TrackingProfile(
     )
 }
 
+enum class MapVisualStyle(val title: String, val styleUri: String) {
+    STANDARD_3D_NIGHT(
+        title = "3D Tactical Night",
+        styleUri = "mapbox://styles/mapbox/standard"
+    ),
+    OLED_DARK_MATTER(
+        title = "OLED Dark Vector",
+        styleUri = "mapbox://styles/mapbox/dark-v11"
+    ),
+    SATELLITE_RECON_HYBRID(
+        title = "Satellite Recon Hybrid",
+        styleUri = "mapbox://styles/mapbox/satellite-streets-v12"
+    )
+}
+
 data class ReconSettings(
     val trackingProfile: TrackingProfile = TrackingProfile.BALANCED_RIDE,
     val maxAccuracyMeters: Float = 25.0f,
@@ -53,7 +68,9 @@ data class ReconSettings(
     val fogOpacity: Float = 0.90f, // 90% Ghost Mode default
     val featherSharpness: Float = 0.65f,
     val showHexGrid: Boolean = true,
-    val fogRegrowthDays: Int = 0 // 0 = disabled
+    val fogRegrowthDays: Int = 0, // 0 = disabled
+    val mapVisualStyle: MapVisualStyle = MapVisualStyle.STANDARD_3D_NIGHT,
+    val cameraPitchDegrees: Float = 0.0f
 )
 
 class ReconSettingsDataStore(private val context: Context) {
@@ -68,6 +85,8 @@ class ReconSettingsDataStore(private val context: Context) {
         val KEY_FEATHER_SHARPNESS = floatPreferencesKey("feather_sharpness")
         val KEY_SHOW_HEX_GRID = booleanPreferencesKey("show_hex_grid")
         val KEY_FOG_REGROWTH_DAYS = intPreferencesKey("fog_regrowth_days")
+        val KEY_MAP_STYLE = stringPreferencesKey("map_visual_style")
+        val KEY_CAMERA_PITCH = floatPreferencesKey("camera_pitch_degrees")
     }
 
     val settingsFlow: Flow<ReconSettings> = context.dataStore.data.map { prefs ->
@@ -76,6 +95,13 @@ class ReconSettingsDataStore(private val context: Context) {
             TrackingProfile.valueOf(profileName)
         } catch (e: Exception) {
             TrackingProfile.BALANCED_RIDE
+        }
+
+        val styleName = prefs[KEY_MAP_STYLE] ?: MapVisualStyle.STANDARD_3D_NIGHT.name
+        val style = try {
+            MapVisualStyle.valueOf(styleName)
+        } catch (e: Exception) {
+            MapVisualStyle.STANDARD_3D_NIGHT
         }
 
         ReconSettings(
@@ -87,8 +113,22 @@ class ReconSettingsDataStore(private val context: Context) {
             fogOpacity = prefs[KEY_FOG_OPACITY] ?: 0.90f,
             featherSharpness = prefs[KEY_FEATHER_SHARPNESS] ?: 0.65f,
             showHexGrid = prefs[KEY_SHOW_HEX_GRID] ?: true,
-            fogRegrowthDays = prefs[KEY_FOG_REGROWTH_DAYS] ?: 0
+            fogRegrowthDays = prefs[KEY_FOG_REGROWTH_DAYS] ?: 0,
+            mapVisualStyle = style,
+            cameraPitchDegrees = prefs[KEY_CAMERA_PITCH] ?: 0.0f
         )
+    }
+
+    suspend fun updateMapVisualStyle(style: MapVisualStyle) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_MAP_STYLE] = style.name
+        }
+    }
+
+    suspend fun updateCameraPitch(pitch: Float) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_CAMERA_PITCH] = pitch
+        }
     }
 
     suspend fun updateTrackingProfile(profile: TrackingProfile) {

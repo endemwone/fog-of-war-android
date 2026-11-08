@@ -4,7 +4,6 @@ import android.app.Application
 import com.fogofwar.explorer.data.AppDatabase
 import com.fogofwar.explorer.data.ExplorationRepository
 import com.fogofwar.explorer.domain.SpatialIndexerFactory
-import org.maplibre.android.MapLibre
 
 class FogOfWarApplication : Application() {
 
@@ -17,10 +16,7 @@ class FogOfWarApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        // 1. Initialize MapLibre Native singleton
-        MapLibre.getInstance(this)
-
-        // 2. Initialize Room Database & Spatial Indexer
+        // 1. Initialize Room Database & Spatial Indexer
         database = AppDatabase.getInstance(this)
         val spatialIndexer = SpatialIndexerFactory.get()
 
