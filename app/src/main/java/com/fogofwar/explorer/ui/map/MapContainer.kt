@@ -213,7 +213,7 @@ fun MapWithFogContainer(
         val canvasModifier = if (isScoutBrushEnabled) {
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(isScoutBrushEnabled) {
                     detectTapGestures { offset ->
                         val map = mapInstance ?: return@detectTapGestures
                         val latLng = map.projection.fromScreenLocation(PointF(offset.x, offset.y))
@@ -224,7 +224,7 @@ fun MapWithFogContainer(
                         lastBrushCellId = cell
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(isScoutBrushEnabled) {
                     detectDragGestures(
                         onDragStart = { offset ->
                             currentStrokeCells.clear()

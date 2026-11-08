@@ -53,11 +53,6 @@ class ExplorationRepository(
         if (newCells.isNotEmpty()) {
             _unlockedCells.value = memorySet.toSet()
 
-            if (recordForUndo) {
-                undoStack.addLast(newCells.toSet())
-                _canUndo.value = true
-            }
-
             coroutineScope.launch {
                 try {
                     val now = System.currentTimeMillis()
@@ -66,6 +61,15 @@ class ExplorationRepository(
                 } catch (e: Exception) {
                     Log.e("ExplorationRepository", "Error inserting cells into SQLite: ${e.message}", e)
                 }
+            }
+        }
+
+        if (recordForUndo) {
+            val strokeSet = cellIds.toSet()
+            if (strokeSet.isNotEmpty()) {
+                undoStack.addLast(strokeSet)
+                _canUndo.value = true
+                Log.d("ExplorationRepository", "Recorded stroke for undo: ${strokeSet.size} cells (stack size: ${undoStack.size})")
             }
         }
         return newCells

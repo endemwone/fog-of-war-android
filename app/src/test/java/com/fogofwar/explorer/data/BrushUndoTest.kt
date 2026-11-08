@@ -131,4 +131,28 @@ class BrushUndoTest {
         assertEquals(0, reverted)
         assertFalse(repository.canUndo.value)
     }
+
+    @Test
+    fun `unlocking stroke after real-time unrecorded stream still records stroke and enables undo`() = testScope.runTest {
+        val cells = listOf(501L, 502L, 503L)
+        // 1. In drag gestures, onDrag calls onCellsUnlocked (recordForUndo = false) while finger is moving
+        repository.unlockCells(cells, recordForUndo = false)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertFalse("canUndo should be false during mid-drag unrecorded stream", repository.canUndo.value)
+
+        // 2. On finger lift (onDragEnd), onBrushStrokeFinished calls unlockCells(cells, recordForUndo = true)
+        // Even though cells were already in memorySet from step 1, this MUST record to undoStack and set canUndo = true
+        repository.unlockCells(cells, recordForUndo = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue("canUndo MUST be true after stroke is finalized", repository.canUndo.value)
+
+        // 3. Trigger undo
+        val reverted = repository.undoLastBrush()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(3, reverted)
+        assertEquals(0, repository.unlockedCells.value.size)
+        assertFalse(repository.canUndo.value)
+    }
 }
