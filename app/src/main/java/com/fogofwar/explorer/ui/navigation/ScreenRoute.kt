@@ -18,6 +18,7 @@ sealed class ScreenRoute(
     object Settings : ScreenRoute("settings", "Settings", Icons.Default.Settings)
 
     companion object {
-        val items = listOf(Scout, Expeditions, Intelligence, Settings)
+        val items: List<ScreenRoute>
+            get() = listOf(Scout, Expeditions, Intelligence, Settings)
     }
 }
