@@ -254,8 +254,9 @@ fun FogOfWarApp(
         }
     }
 
-    val userLocationPoint = remember(userGpsLocation) {
+    val userLocationPoint = remember(userGpsLocation, persistentHomeBase) {
         userGpsLocation?.let { Point.fromLngLat(it.longitude, it.latitude) }
+            ?: Point.fromLngLat(persistentHomeBase.longitude, persistentHomeBase.latitude)
     }
 
     // Auto-seed initial cluster around user's real GPS position once discovered

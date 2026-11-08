@@ -26,6 +26,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.fogofwar.explorer.data.CitadelZoneEntity
 import com.fogofwar.explorer.data.FogRelicEntity
@@ -43,6 +45,7 @@ import com.mapbox.maps.Style
 import com.mapbox.maps.extension.compose.MapEffect
 import com.mapbox.maps.extension.compose.MapboxMap
 import com.mapbox.maps.extension.compose.animation.viewport.rememberMapViewportState
+import com.mapbox.maps.plugin.locationcomponent.location
 import com.mapbox.maps.plugin.animation.MapAnimationOptions
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -79,6 +82,7 @@ fun MapWithFogContainer(
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
     var nativeMapInstance by remember { mutableStateOf<NativeMapboxMap?>(null) }
     var cameraRevision by remember { mutableIntStateOf(0) }
     var lastBrushCellId by remember { mutableStateOf<Long?>(null) }
@@ -290,6 +294,13 @@ fun MapWithFogContainer(
             MapEffect(Unit) { mapView ->
                 val map = mapView.mapboxMap
                 nativeMapInstance = map
+                try {
+                    mapView.location.updateSettings {
+                        enabled = true
+                        puckBearingEnabled = true
+                    }
+                } catch (_: Exception) {}
+
                 val cancelable = map.subscribeCameraChanged {
                     cameraRevision++
                 }
@@ -428,12 +439,17 @@ fun MapWithFogContainer(
                 label = "HaloAlpha"
             )
 
+            val beaconSizePx = with(density) { 48.dp.toPx() }
+            val halfBeaconPx = beaconSizePx / 2f
+
             Box(
                 modifier = Modifier
-                    .offset(
-                        x = (userScreenPoint.x - 24).dp,
-                        y = (userScreenPoint.y - 24).dp
-                    )
+                    .offset {
+                        IntOffset(
+                            (userScreenPoint.x - halfBeaconPx).toInt(),
+                            (userScreenPoint.y - halfBeaconPx).toInt()
+                        )
+                    }
                     .size(48.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -448,10 +464,10 @@ fun MapWithFogContainer(
                 // Solid Inner Core Beacon
                 Box(
                     modifier = Modifier
-                        .size(14.dp)
+                        .size(16.dp)
                         .clip(CircleShape)
                         .background(Color.White)
-                        .border(2.dp, MatrixCyan, CircleShape)
+                        .border(3.dp, MatrixCyan, CircleShape)
                 )
             }
         }
