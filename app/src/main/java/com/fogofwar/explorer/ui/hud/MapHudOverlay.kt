@@ -1,0 +1,383 @@
+package com.fogofwar.explorer.ui.hud
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.fogofwar.explorer.ui.theme.*
+
+@Composable
+fun TopTelemetryBar(
+    engineName: String,
+    currentCellFormatted: String,
+    isReconActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "Pulse")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 0.9f,
+        targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "PulseScale"
+    )
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = GlassSlateSurface,
+        border = BorderStroke(1.dp, HexGridBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .scale(if (isReconActive) pulseScale else 1.0f)
+                        .clip(CircleShape)
+                        .background(if (isReconActive) PrimaryNeonEmerald else TextMuted)
+                )
+                Column {
+                    Text(
+                        text = if (isReconActive) "RECON GPS ACTIVE" else "FOG OF WAR // PIXEL 10a",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 1.2.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (isReconActive) PrimaryNeonEmerald else TextPrimary
+                    )
+                    Text(
+                        text = engineName,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = GlassSlateCard,
+                border = BorderStroke(1.dp, BorderDark)
+            ) {
+                Text(
+                    text = "0x$currentCellFormatted",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    color = MatrixCyan,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun BottomHudOverlay(
+    unlockedCount: Int,
+    totalSectorHexes: Int = 420,
+    isReconActive: Boolean,
+    onToggleRecon: () -> Unit,
+    isScoutBrushEnabled: Boolean,
+    onToggleScoutBrush: () -> Unit,
+    canUndo: Boolean,
+    onUndoBrush: () -> Unit,
+    fogOpacity: Float,
+    onToggleFogOpacity: () -> Unit,
+    showHexGrid: Boolean,
+    onToggleHexGrid: () -> Unit,
+    onSeedDemoCorridor: () -> Unit,
+    onResetHomeCluster: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isExpanded by remember { mutableStateOf(false) }
+
+    val exploredPercentage = remember(unlockedCount, totalSectorHexes) {
+        val pct = (unlockedCount.toFloat() / totalSectorHexes.toFloat()) * 100f
+        minOf(100f, pct)
+    }
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = exploredPercentage / 100f,
+        label = "ExploredProgress"
+    )
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = GlassSlateSurface,
+        border = BorderStroke(1.dp, if (isReconActive) PrimaryNeonEmerald else HexGridBorder),
+        shadowElevation = 14.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            // Header Row: Sector Metric + Recon Foreground Service Toggle Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "LOCAL 5KM SECTOR",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 1.sp
+                        ),
+                        color = TextSecondary
+                    )
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "%.1f%%".format(exploredPercentage),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = PrimaryNeonEmerald
+                        )
+                        Text(
+                            text = "($unlockedCount hexes)",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = TextSecondary,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
+                }
+
+                // Explicit Foreground GPS Recon Toggle Button (Start / Stop Exploring)
+                Button(
+                    onClick = onToggleRecon,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isReconActive) PrimaryNeonEmerald else GlassSlateCard,
+                        contentColor = if (isReconActive) OledPitchBlack else PrimaryNeonEmerald
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PrimaryNeonEmerald),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = if (isReconActive) "PAUSE RECON" else "START RECON",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Neon Progress Bar
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape),
+                color = PrimaryNeonEmerald,
+                trackColor = GlassSlateCard
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Action & Settings Row (Brush, Undo, Shroud Mode, Grid, Drawer)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Scout Brush Toggle Pill Button
+                Button(
+                    onClick = onToggleScoutBrush,
+                    modifier = Modifier.weight(1.1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isScoutBrushEnabled) SecondaryRecon else GlassSlateCard,
+                        contentColor = if (isScoutBrushEnabled) OledPitchBlack else TextPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, BorderDark),
+                    contentPadding = PaddingValues(vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (isScoutBrushEnabled) "BRUSH: ON" else "BRUSH: OFF",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+
+                // Undo Brush Stroke Button
+                OutlinedButton(
+                    onClick = onUndoBrush,
+                    enabled = canUndo,
+                    modifier = Modifier.weight(0.9f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (canUndo) WarningDriftAmber else BorderDark),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (canUndo) WarningDriftAmber else TextMuted,
+                        disabledContentColor = TextMuted.copy(alpha = 0.4f)
+                    ),
+                    contentPadding = PaddingValues(vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "UNDO",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+
+                // Shroud Mode Toggle (90% Ghost vs 100% OLED)
+                OutlinedButton(
+                    onClick = onToggleFogOpacity,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, BorderDark),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = TextPrimary
+                    ),
+                    contentPadding = PaddingValues(vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (fogOpacity >= 0.99f) "100% OLED" else "90% GHOST",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace
+                        )
+                    )
+                }
+
+                // Hex Grid Toggle
+                OutlinedButton(
+                    onClick = onToggleHexGrid,
+                    modifier = Modifier.weight(0.9f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, BorderDark),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (showHexGrid) MatrixCyan else TextMuted
+                    ),
+                    contentPadding = PaddingValues(vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (showHexGrid) "GRID: ON" else "GRID: OFF",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace
+                        )
+                    )
+                }
+
+                // Expand Drawer Toggle
+                OutlinedButton(
+                    onClick = { isExpanded = !isExpanded },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, BorderDark),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (isExpanded) "▲" else "▼",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            // Expandable Drawer for Demo & Reset Actions
+            AnimatedVisibility(visible = isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                ) {
+                    HorizontalDivider(color = BorderDark, thickness = 1.dp)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onSeedDemoCorridor,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GlassSlateCard,
+                                contentColor = MatrixCyan
+                            ),
+                            border = BorderStroke(1.dp, MatrixCyan)
+                        ) {
+                            Text(
+                                text = "SEED TRAIL",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            )
+                        }
+
+                        Button(
+                            onClick = onResetHomeCluster,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GlassSlateCard,
+                                contentColor = WarningDriftAmber
+                            ),
+                            border = BorderStroke(1.dp, WarningDriftAmber)
+                        ) {
+                            Text(
+                                text = "RESET BASE",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Turn BRUSH: ON to paint hexes with your finger. Tap UNDO to revert the previous brush stroke. START RECON tracks movement in background.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = TextMuted,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
