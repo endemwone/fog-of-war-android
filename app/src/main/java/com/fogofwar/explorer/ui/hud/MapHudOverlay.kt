@@ -447,7 +447,7 @@ fun BottomHudOverlay(
                         Spacer(modifier = Modifier.height(8.dp))
                     }
 
-                    // 1-Tap System Settings / Maps Timeline Shortcut
+                    // 1-Tap System Location Settings Shortcut
                     Button(
                         onClick = onOpenTimelineSettingsClicked,
                         modifier = Modifier.fillMaxWidth(),
@@ -459,12 +459,20 @@ fun BottomHudOverlay(
                         border = BorderStroke(1.dp, BorderDark)
                     ) {
                         Text(
-                            text = "OPEN GOOGLE MAPS TIMELINE SETTINGS",
+                            text = "OPEN SYSTEM LOCATION SERVICES",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
                             )
                         )
                     }
+
+                    Text(
+                        text = "Path: Location services ➔ Timeline ➔ Export timeline data",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                        color = TextSecondary,
+                        modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 4.dp)
+                    )
 
                     Spacer(modifier = Modifier.height(8.dp))
 

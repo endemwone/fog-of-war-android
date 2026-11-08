@@ -139,28 +139,14 @@ class TimelineAutomationManager(
     }
 
     /**
-     * Launches the system Location / Timeline Settings screen directly.
+     * Launches the system Location Settings screen directly (Settings -> Location).
+     * From here, the user taps "Location services" -> "Timeline" -> "Export timeline data".
      */
     fun launchLocationSettings() {
         val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         context.startActivity(intent)
-    }
-
-    /**
-     * Launches Google Maps directly into Your Timeline view.
-     */
-    fun launchGoogleMapsTimeline() {
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/timeline")).apply {
-                setPackage("com.google.android.apps.maps")
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            launchLocationSettings()
-        }
     }
 }
 

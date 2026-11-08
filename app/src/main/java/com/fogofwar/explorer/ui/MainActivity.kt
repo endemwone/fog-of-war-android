@@ -370,7 +370,7 @@ fun FogOfWarApp(
                 }
             },
             onOpenTimelineSettingsClicked = {
-                automationManager.launchGoogleMapsTimeline()
+                automationManager.launchLocationSettings()
             },
             onImportTimelineClicked = {
                 timelineFilePicker.launch(arrayOf("application/json", "*/*"))
