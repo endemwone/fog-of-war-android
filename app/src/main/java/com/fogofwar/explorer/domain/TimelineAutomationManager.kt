@@ -1,16 +1,20 @@
 package com.fogofwar.explorer.domain
 
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Log
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 
 data class DetectedTimelineFile(
-    val file: File,
+    val uri: Uri?,
+    val file: File?,
     val name: String,
     val sizeBytes: Long,
     val lastModifiedEpoch: Long
@@ -25,50 +29,113 @@ data class DetectedTimelineFile(
 class TimelineAutomationManager(
     private val context: Context
 ) {
-    /**
-     * Finds any exported Timeline JSON file in standard Download locations.
-     * Checks /sdcard/Download/Timeline.json or other Timeline*.json variants.
-     */
-    fun findLatestTimelineFile(): DetectedTimelineFile? {
-        val candidates = mutableListOf<File>()
-
-        // 1. Primary Public Downloads dir
-        val publicDownloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        if (publicDownloadDir != null && publicDownloadDir.exists()) {
-            val matched = publicDownloadDir.listFiles { _, name ->
-                name.startsWith("Timeline", ignoreCase = true) && name.endsWith(".json", ignoreCase = true)
-            }
-            if (matched != null) candidates.addAll(matched)
-        }
-
-        // 2. Direct /sdcard/Download fallback
-        val sdcardDownload = File("/sdcard/Download")
-        if (sdcardDownload.exists()) {
-            val matched = sdcardDownload.listFiles { _, name ->
-                name.startsWith("Timeline", ignoreCase = true) && name.endsWith(".json", ignoreCase = true)
-            }
-            if (matched != null) candidates.addAll(matched)
-        }
-
-        val bestMatch = candidates.distinctBy { it.absolutePath }
-            .filter { it.isFile && it.length() > 0 }
-            .maxByOrNull { it.lastModified() }
-
-        return bestMatch?.let {
-            DetectedTimelineFile(
-                file = it,
-                name = it.name,
-                sizeBytes = it.length(),
-                lastModifiedEpoch = it.lastModified()
-            )
-        }
+    companion object {
+        private const val TAG = "TimelineAutomation"
     }
 
     /**
-     * Opens an InputStream directly for the detected file.
+     * Finds any exported Timeline JSON file in standard Download locations.
+     * Uses MediaStore.Downloads first (standard Android Scoped Storage compliant),
+     * followed by direct java.io.File fallbacks.
+     */
+    fun findLatestTimelineFile(): DetectedTimelineFile? {
+        // 1. MediaStore.Downloads query (No special permissions needed on Android 10-17)
+        try {
+            val projection = arrayOf(
+                MediaStore.Downloads._ID,
+                MediaStore.Downloads.DISPLAY_NAME,
+                MediaStore.Downloads.SIZE,
+                MediaStore.Downloads.DATE_MODIFIED
+            )
+            val selection = "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?"
+            val selectionArgs = arrayOf("Timeline%.json")
+            val sortOrder = "${MediaStore.Downloads.DATE_MODIFIED} DESC"
+
+            context.contentResolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                sortOrder
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
+                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED)
+
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(idCol)
+                    val name = cursor.getString(nameCol)
+                    val size = cursor.getLong(sizeCol)
+                    val dateModified = cursor.getLong(dateCol) * 1000L
+                    val contentUri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+
+                    Log.i(TAG, "Found Timeline file via MediaStore: $name ($size bytes, uri: $contentUri)")
+                    return DetectedTimelineFile(
+                        uri = contentUri,
+                        file = null,
+                        name = name,
+                        sizeBytes = size,
+                        lastModifiedEpoch = dateModified
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "MediaStore query failed: ${e.message}")
+        }
+
+        // 2. java.io.File fallbacks (Primary Public Downloads & /sdcard/Download)
+        try {
+            val candidates = mutableListOf<File>()
+            val publicDownloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (publicDownloadDir != null && publicDownloadDir.exists()) {
+                val matched = publicDownloadDir.listFiles { _, name ->
+                    name.startsWith("Timeline", ignoreCase = true) && name.endsWith(".json", ignoreCase = true)
+                }
+                if (matched != null) candidates.addAll(matched)
+            }
+
+            val sdcardDownload = File("/sdcard/Download")
+            if (sdcardDownload.exists()) {
+                val matched = sdcardDownload.listFiles { _, name ->
+                    name.startsWith("Timeline", ignoreCase = true) && name.endsWith(".json", ignoreCase = true)
+                }
+                if (matched != null) candidates.addAll(matched)
+            }
+
+            val bestMatch = candidates.distinctBy { it.absolutePath }
+                .filter { it.isFile && it.length() > 0 }
+                .maxByOrNull { it.lastModified() }
+
+            if (bestMatch != null) {
+                Log.i(TAG, "Found Timeline file via File: ${bestMatch.name} (${bestMatch.length()} bytes)")
+                return DetectedTimelineFile(
+                    uri = null,
+                    file = bestMatch,
+                    name = bestMatch.name,
+                    sizeBytes = bestMatch.length(),
+                    lastModifiedEpoch = bestMatch.lastModified()
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "File search failed: ${e.message}")
+        }
+
+        return null
+    }
+
+    /**
+     * Opens an InputStream directly for the detected file via ContentResolver or FileInputStream.
      */
     fun openDetectedFileInputStream(detected: DetectedTimelineFile): InputStream {
-        return FileInputStream(detected.file)
+        if (detected.uri != null) {
+            val stream = context.contentResolver.openInputStream(detected.uri)
+            if (stream != null) return stream
+        }
+        if (detected.file != null) {
+            return FileInputStream(detected.file)
+        }
+        throw IllegalStateException("No valid URI or file in DetectedTimelineFile")
     }
 
     /**
@@ -96,3 +163,4 @@ class TimelineAutomationManager(
         }
     }
 }
+
