@@ -9,9 +9,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -19,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -454,7 +456,10 @@ fun MapWithFogContainer(
             }
         }
 
-        // 4. Tactical Map Controls (Style Cycle, 3D Pitch Toggle, GPS Center, Fit Bounds)
+        // 4. Tactical Map Controls (Compass North, Style Cycle, 3D Pitch, GPS Recenter, Fit Bounds)
+        val currentBearing = mapViewportState.cameraState?.bearing?.toFloat() ?: 0.0f
+        val isOffNorth = kotlin.math.abs(currentBearing) > 1.0f
+
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -462,6 +467,45 @@ fun MapWithFogContainer(
                 .padding(top = 72.dp, end = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Compass: Reset bearing to True North (rotates dynamically with camera orientation)
+            FloatingActionButton(
+                onClick = {
+                    coroutineScope.launch {
+                        val currentCenter = mapViewportState.cameraState?.center ?: return@launch
+                        val currentZoom = mapViewportState.cameraState?.zoom ?: 15.0
+                        val currentPitch = mapViewportState.cameraState?.pitch ?: 0.0
+                        mapViewportState.easeTo(
+                            cameraOptions = CameraOptions.Builder()
+                                .center(currentCenter)
+                                .zoom(currentZoom)
+                                .pitch(currentPitch)
+                                .bearing(0.0)
+                                .build(),
+                            animationOptions = MapAnimationOptions.mapAnimationOptions {
+                                duration(400)
+                            }
+                        )
+                    }
+                },
+                containerColor = Color(0xFF141419),
+                contentColor = if (isOffNorth) WarningDriftAmber else Color.Gray,
+                modifier = Modifier
+                    .size(44.dp)
+                    .border(
+                        1.dp,
+                        (if (isOffNorth) WarningDriftAmber else Color.Gray).copy(alpha = 0.4f),
+                        CircleShape
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Navigation,
+                    contentDescription = "Face True North",
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(-currentBearing)
+                )
+            }
+
             // Cycle Mapbox Styles (Standard 3D -> OLED Dark -> Satellite Hybrid)
             if (onCycleMapStyle != null) {
                 FloatingActionButton(
@@ -522,7 +566,7 @@ fun MapWithFogContainer(
                         .border(1.dp, MatrixCyan.copy(alpha = 0.4f), CircleShape)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.LocationOn,
+                        imageVector = Icons.Default.MyLocation,
                         contentDescription = "Center on GPS",
                         modifier = Modifier.size(20.dp)
                     )
@@ -564,7 +608,7 @@ fun MapWithFogContainer(
                         .border(1.dp, NeonEmerald.copy(alpha = 0.4f), CircleShape)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Place,
+                        imageVector = Icons.Default.ZoomOutMap,
                         contentDescription = "Fit Explored Bounds",
                         modifier = Modifier.size(20.dp)
                     )
