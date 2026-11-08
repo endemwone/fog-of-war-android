@@ -95,6 +95,75 @@ The entire planet starts concealed under a 90%–100% pitch-black atmospheric sh
   - **Total Area Cleared ($km^2$):** $\text{Count} \times 0.015\text{ km}^2$.
   - **Exploration Level & Rank:** Progress tier based on uncovered area.
 
+### 3.7. 4-Tab Navigation Architecture & Viewport Retention
+- **Tab Suite:**
+  1. `Scout` (`ScreenRoute.Scout`): Primary exploration cockpit (MapLibre vector view, Fog mask, quick HUD, active radar beacon).
+  2. `Expeditions` (`ScreenRoute.Expeditions`): Procedural quests, proximity radar, and discoverable landmark beacons.
+  3. `Intelligence` (`ScreenRoute.Intelligence`): Level 1–6 progression card, sector ledger, and historical time-lapse player.
+  4. `Settings` (`ScreenRoute.Settings`): GPS power profiles, shader optics, Timeline auto-pilot hub, and data purge tools.
+- **Persistent Viewport Layering (0ms Tab Switching):**
+  - MapLibre's `MapView` is hosted in an outer composition layer (`MapWithFogContainer`) and is retained across all tab switches.
+  - Switching tabs toggles overlay visibility without destroying or detaching the OpenGL/Vulkan surface, eliminating tile re-fetching, map re-initialization, or render stutter.
+- **Dynamic Companion Getter:**
+  - Sealed class navigation routes use a dynamic getter (`val items: List<ScreenRoute> get() = ...`) to prevent static classloader `<clinit>` circular dependencies.
+
+### 3.8. Privacy Citadel Cloaks & Speed-Adaptive Clearance
+- **Room SQLite Migration 1 $\rightarrow$ 2 (`MIGRATION_1_2`):**
+  - Adds `visitCount: Int` and `clearanceScale: Float` to `unlocked_cells`.
+  - Creates `citadel_zones` table for anti-doxxing privacy protection.
+  - Creates `fog_relics` table for discoverable point-of-interest landmarks.
+- **Anti-Doxxing Privacy Citadel Seals:**
+  - Configurable cloaks centered around sensitive locations (Home, Office) with variable radii (100m–400m).
+  - When `isCloakActive == true`, masks granular street-by-street unlocked paths within the radius by drawing an opaque `#141419` protective seal with a double Matrix Cyan border and central octagonal badge on the canvas.
+- **Speed-Adaptive Burn Radii:**
+  - **Walking ($< 3.5\text{ m/s}$ / $12.6\text{ km/h}$):** `clearanceScale = 1.25x` (~65m deep recon radius).
+  - **Cycling / Motorcycle ($3.5\dots 14.0\text{ m/s}$ / $12\dots 50\text{ km/h}$):** `clearanceScale = 1.0x` (~45m road corridor).
+  - **Fast Transit ($> 14.0\text{ m/s}$ / $> 50\text{ km/h}$):** `clearanceScale = 0.65x` (tight lane cut).
+
+### 3.9. Expeditions & Uncharted Alley Sweeper (`ExpeditionEngine`)
+- **Procedural Fog Pocket Detection:**
+  - Scans radial rings from 150m to 1,800m around the user's current GPS position or sector center.
+  - Identifies locked "Fog Islands" bordered by unlocked corridors.
+  - Computes exact physical distance (meters) and 8-point compass bearing (N, NE, E, SE, S, SW, W, NW).
+- **Quest & Relic Generation:**
+  - Categorizes pockets into `ALLEYWAY`, `UNCHARTED_POCKET`, `CORRIDOR_GAP`, and `SECRET_CORNER` with distance-scaled XP rewards.
+  - Allows one-tap "Pin Beacon" to convert an uncharted pocket into a persistent `FogRelicEntity` rendered as a glowing marker above the fog.
+
+### 3.10. Tactical Intelligence & Historical Time-Lapse Player
+- **RPG Progression Tiers (`RankCalculator`):**
+  - **Level 1 — Novice Wayfarer:** $0.0\text{ km}^2$ (Initial doorstep exploration).
+  - **Level 2 — Neighborhood Scout:** $0.5\text{ km}^2$ (35 hexes).
+  - **Level 3 — Urban Vanguard:** $2.5\text{ km}^2$ (170 hexes).
+  - **Level 4 — District Pathfinder:** $10.0\text{ km}^2$ (670 hexes).
+  - **Level 5 — Metropolitan Pioneer:** $35.0\text{ km}^2$ (2,300 hexes).
+  - **Level 6 — Grand Cartographer:** $100.0+\text{ km}^2$ (6,700+ hexes).
+- **Chronological Time-Lapse Player:**
+  - Queries all historical footprints sorted by `unlockedAtTimestamp`.
+  - Scrubbable slider and animated playback controls to visualize exploration expansion over time.
+
+### 3.11. On-Device Timeline Auto-Pilot (`TimelineExportAccessibilityService`)
+- **Automated Workflow State Machine:**
+  - Step 1: Detects and clicks `"Location services"` in system Location settings.
+  - Step 2: Clicks `"Timeline"` inside Google Location Services.
+  - Step 3: Clicks `"Export timeline data"` and confirms the `"Export"` action.
+  - Step 4: Clicks `"Save"` in the system file picker (`DocumentsUI`).
+  - Step 5: Automatically brings **Fog of War** back to the foreground and triggers immediate auto-import.
+- **Safety & Anti-Spam Measures:**
+  - 800ms action cooldown between simulated taps.
+  - 60-second automatic timeout and manual cancellation safeguards.
+  - Checks `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` before execution.
+
+### 3.12. Reactive Preferences (`ReconSettingsDataStore`)
+- Backed by Jetpack DataStore Preferences (`recon_settings`).
+- **Telemetry Profiles:**
+  - `HIGH_FIDELITY_WALK`: 2s interval, 5m displacement, 30m accuracy.
+  - `BALANCED_RIDE`: 5s interval, 15m displacement, 25m accuracy.
+  - `ECO_PASSIVE`: 15s interval, 35m displacement, 40m accuracy.
+- **Shader Controls:**
+  - `fogOpacity`: 0.50 to 1.00 (Ghost Mode vs OLED Abyss).
+  - `featherSharpness`: 0.30 to 0.90 (Radial inner stop gradient).
+  - `showHexGrid`: Boolean toggle for H3 Res 10 boundary lines.
+
 ---
 
 ## 4. UI/UX Color Tokens & Components
