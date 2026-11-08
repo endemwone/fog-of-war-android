@@ -131,6 +131,9 @@ fun BottomHudOverlay(
     onResetHomeCluster: () -> Unit,
     isImportingTimeline: Boolean,
     importStatusText: String?,
+    detectedTimeline: com.fogofwar.explorer.domain.DetectedTimelineFile?,
+    onAutoImportDetectedClicked: () -> Unit,
+    onOpenTimelineSettingsClicked: () -> Unit,
     onImportTimelineClicked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -418,25 +421,68 @@ fun BottomHudOverlay(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                    // Import Google Maps Timeline.json Button
+                    // 1-Tap Auto-Import Detected Timeline.json (if present in Downloads)
+                    if (detectedTimeline != null) {
+                        Button(
+                            onClick = onAutoImportDetectedClicked,
+                            enabled = !isImportingTimeline,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PrimaryNeonEmerald.copy(alpha = 0.15f),
+                                contentColor = PrimaryNeonEmerald
+                            ),
+                            border = BorderStroke(1.dp, PrimaryNeonEmerald)
+                        ) {
+                            Text(
+                                text = "⚡ AUTO-IMPORT ${detectedTimeline.name} (${detectedTimeline.sizeFormatted})",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    // 1-Tap System Settings / Maps Timeline Shortcut
                     Button(
-                        onClick = onImportTimelineClicked,
-                        enabled = !isImportingTimeline,
+                        onClick = onOpenTimelineSettingsClicked,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = GlassSlateCard,
+                            contentColor = TextPrimary
+                        ),
+                        border = BorderStroke(1.dp, BorderDark)
+                    ) {
+                        Text(
+                            text = "OPEN GOOGLE MAPS TIMELINE SETTINGS",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Browse/Pick Manual JSON File
+                    OutlinedButton(
+                        onClick = onImportTimelineClicked,
+                        enabled = !isImportingTimeline,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MatrixCyan
                         ),
                         border = BorderStroke(1.dp, MatrixCyan)
                     ) {
                         Text(
-                            text = if (isImportingTimeline) "IMPORTING TIMELINE ARCHIVE..." else "IMPORT GOOGLE TIMELINE.JSON",
+                            text = if (isImportingTimeline) "IMPORTING TIMELINE ARCHIVE..." else "CHOOSE TIMELINE.JSON MANUALLY",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold
+                                fontFamily = FontFamily.Monospace
                             )
                         )
                     }

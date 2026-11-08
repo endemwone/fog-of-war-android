@@ -24,9 +24,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fogofwar.explorer.FogOfWarApplication
 import com.fogofwar.explorer.data.ExplorationRepository
 import com.fogofwar.explorer.data.HomeBaseManager
+import com.fogofwar.explorer.domain.DetectedTimelineFile
 import com.fogofwar.explorer.domain.SectorMetricsCalculator
 import com.fogofwar.explorer.domain.SpatialIndexer
 import com.fogofwar.explorer.domain.SpatialIndexerFactory
+import com.fogofwar.explorer.domain.TimelineAutomationManager
 import com.fogofwar.explorer.domain.TimelineImporter
 import com.fogofwar.explorer.service.FogTrackerService
 import com.fogofwar.explorer.service.TrackerServiceState
@@ -75,6 +77,7 @@ fun FogOfWarApp(
     val homeBaseManager = remember { HomeBaseManager(context) }
     val sectorCalculator = remember { SectorMetricsCalculator(spatialIndexer) }
     val timelineImporter = remember { TimelineImporter(spatialIndexer) }
+    val automationManager = remember { TimelineAutomationManager(context) }
 
     // Live GPS telemetry from TrackerServiceState
     val serviceLocation by TrackerServiceState.lastGpsLocation.collectAsStateWithLifecycle()
@@ -88,51 +91,61 @@ fun FogOfWarApp(
     var userGpsLocation by remember { mutableStateOf<Location?>(null) }
     var persistentHomeBase by remember { mutableStateOf(homeBaseManager.getHomeBase()) }
 
+    // Auto-detect timeline file in Downloads
+    var detectedTimeline by remember { mutableStateOf<DetectedTimelineFile?>(null) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            detectedTimeline = automationManager.findLatestTimelineFile()
+        }
+    }
+
     // Timeline import state
     var isImportingTimeline by remember { mutableStateOf(false) }
     var importStatusText by remember { mutableStateOf<String?>(null) }
+
+    fun startTimelineStream(inputStream: java.io.InputStream) {
+        coroutineScope.launch(Dispatchers.IO) {
+            isImportingTimeline = true
+            importStatusText = "Streaming Timeline.json archive..."
+            try {
+                val importedTotal = timelineImporter.parseTimelineStream(
+                    inputStream = inputStream,
+                    onProgress = { progress ->
+                        withContext(Dispatchers.Main) {
+                            importStatusText = if (progress.isComplete) {
+                                "Import complete! ${progress.cellsGenerated} footprints added."
+                            } else {
+                                "Importing: ${progress.pointsParsed} points (${progress.cellsGenerated} hexes)..."
+                            }
+                        }
+                    },
+                    onBatchReady = { batch ->
+                        repository.importBatchCells(batch)
+                    }
+                )
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Import complete: $importedTotal cells cleared!", Toast.LENGTH_LONG).show()
+                    isImportingTimeline = false
+                    detectedTimeline = automationManager.findLatestTimelineFile()
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    importStatusText = "Error: ${e.message}"
+                    isImportingTimeline = false
+                }
+            }
+        }
+    }
 
     val timelineFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            coroutineScope.launch(Dispatchers.IO) {
-                isImportingTimeline = true
-                importStatusText = "Streaming Timeline.json archive..."
-                try {
-                    val stream = context.contentResolver.openInputStream(uri)
-                    if (stream != null) {
-                        val importedTotal = timelineImporter.parseTimelineStream(
-                            inputStream = stream,
-                            onProgress = { progress ->
-                                withContext(Dispatchers.Main) {
-                                    importStatusText = if (progress.isComplete) {
-                                        "Import complete! ${progress.cellsGenerated} footprints added."
-                                    } else {
-                                        "Importing: ${progress.pointsParsed} points (${progress.cellsGenerated} hexes)..."
-                                    }
-                                }
-                            },
-                            onBatchReady = { batch ->
-                                repository.importBatchCells(batch)
-                            }
-                        )
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Import complete: $importedTotal cells cleared!", Toast.LENGTH_LONG).show()
-                            isImportingTimeline = false
-                        }
-                    } else {
-                        withContext(Dispatchers.Main) {
-                            importStatusText = "Unable to read selected file"
-                            isImportingTimeline = false
-                        }
-                    }
-                } catch (e: Exception) {
-                    withContext(Dispatchers.Main) {
-                        importStatusText = "Error: ${e.message}"
-                        isImportingTimeline = false
-                    }
-                }
+            val stream = context.contentResolver.openInputStream(uri)
+            if (stream != null) {
+                startTimelineStream(stream)
+            } else {
+                Toast.makeText(context, "Unable to read selected file", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -344,6 +357,21 @@ fun FogOfWarApp(
             },
             isImportingTimeline = isImportingTimeline,
             importStatusText = importStatusText,
+            detectedTimeline = detectedTimeline,
+            onAutoImportDetectedClicked = {
+                val detected = detectedTimeline
+                if (detected != null) {
+                    try {
+                        val stream = automationManager.openDetectedFileInputStream(detected)
+                        startTimelineStream(stream)
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Error opening detected file: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onOpenTimelineSettingsClicked = {
+                automationManager.launchGoogleMapsTimeline()
+            },
             onImportTimelineClicked = {
                 timelineFilePicker.launch(arrayOf("application/json", "*/*"))
             },
